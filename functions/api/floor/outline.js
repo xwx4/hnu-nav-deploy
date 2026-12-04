@@ -1,0 +1,95 @@
+/**
+ * Cloudflare Pages Function: GET /api/floor/outline?lat=&lng=&r=
+ *
+ * 任意坐标 → 建筑轮廓 + 层数（OSM / Overpass）。
+ * 用途：没有任何楼层资产时，至少给出「这是什么楼、几层、占地轮廓」，
+ *       再配合房间清单生成示意阵列（kind=derived）。
+ *
+ * 成功：200 { ok, building:{id,name,levels,height}, polygon:[[lng,lat],...], center }
+ * 未命中：200 { ok:true, building:null }
+ */
+
+function json(data, status, cache) {
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cache || "public, max-age=86400"
+    }
+  });
+}
+
+function centroid(geom) {
+  var sx = 0, sy = 0, n = 0;
+  (geom || []).forEach(function (p) { sx += p.lon; sy += p.lat; n++; });
+  return n ? { lng: sx / n, lat: sy / n } : null;
+}
+
+function distance(a, b) {
+  var dx = (a.lng - b.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180);
+  var dy = (a.lat - b.lat) * 110540;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+export async function onRequestGet(context) {
+  var { request } = context;
+  var url = new URL(request.url);
+  var lat = parseFloat(url.searchParams.get("lat"));
+  var lng = parseFloat(url.searchParams.get("lng"));
+  var r = Math.min(parseFloat(url.searchParams.get("r")) || 80, 300);
+
+  if (isNaN(lat) || isNaN(lng)) return json({ ok: false, error: "missing or invalid lat/lng" }, 400, "no-store");
+
+  var query = '[out:json][timeout:20];way["building"](around:' + r + "," + lat + "," + lng + ");out tags geom;";
+
+  try {
+    var resp = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "data=" + encodeURIComponent(query)
+    });
+    if (!resp.ok) return json({ ok: false, error: "overpass HTTP " + resp.status }, 502, "no-store");
+
+    var data = await resp.json();
+    var list = (data.elements || []).filter(function (e) { return e.type === "way" && e.geometry && e.geometry.length > 2; });
+    if (!list.length) return json({ ok: true, building: null, hint: "附近没有带建筑轮廓的 OSM 数据" }, 200, "public, max-age=3600");
+
+    var here = { lat: lat, lng: lng };
+    var best = null, bestD = Infinity;
+    list.forEach(function (e) {
+      var c = centroid(e.geometry);
+      if (!c) return;
+      var d = distance(here, c);
+      if (d < bestD) { bestD = d; best = e; }
+    });
+    if (!best) return json({ ok: true, building: null }, 200, "public, max-age=3600");
+
+    var tags = best.tags || {};
+    return json({
+      ok: true,
+      building: {
+        id: "osm:way/" + best.id,
+        name: tags.name || tags["name:zh"] || tags["addr:housename"] || "",
+        levels: parseInt(tags["building:levels"] || "0", 10) || null,
+        height: parseFloat(tags.height || "0") || null,
+        type: tags.building || "yes"
+      },
+      polygon: best.geometry.map(function (p) { return [p.lon, p.lat]; }),
+      center: centroid(best.geometry),
+      distanceMeters: Math.round(bestD)
+    }, 200, "public, max-age=86400");
+  } catch (e) {
+    return json({ ok: false, error: "outline failed: " + e.message }, 502, "no-store");
+  }
+}
+
+export async function onRequestOptions() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    }
+  });
+}

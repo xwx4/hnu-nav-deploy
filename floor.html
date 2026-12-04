@@ -38,6 +38,8 @@
   .hint { color:var(--muted); font-size:12px; margin-top:8px; }
   .row { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
   .ghost { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:13px; }
+  .outline { width:100%; max-width:420px; margin:0 auto; display:block; background:#0b1220; border:1px solid var(--line); border-radius:10px; }
+  .outline polygon { fill:rgba(15,220,120,.14); stroke:var(--brand); stroke-width:1.4; vector-effect:non-scaling-stroke; }
   .empty { text-align:center; color:var(--muted); padding:28px 8px; font-size:13px; }
   .err { color:#FCA5A5; font-size:13px; }
   footer { color:var(--muted); font-size:11px; margin-top:18px; line-height:1.7; }
@@ -62,6 +64,7 @@
 </div>
 
 <div class="row">
+  <button class="ghost" id="locate">用当前位置找楼</button>
   <button class="ghost" id="shot">帮这层补一张图</button>
   <input id="file" type="file" accept="image/*" capture="environment" hidden>
   <span class="hint" id="uploadHint"></span>
@@ -181,6 +184,51 @@
     img.src = url;
   }
 
+  function renderOutline(d) {
+    var b = d.building || {};
+    var pts = d.polygon || [];
+    if (!pts.length) {
+      $("card").innerHTML = '<div class="empty">附近没找到带轮廓的楼。可以直接拍这层的索引牌补图。</div>';
+      return;
+    }
+    var xs = pts.map(function (p) { return p[0]; });
+    var ys = pts.map(function (p) { return p[1]; });
+    var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    var w = Math.max(maxX - minX, 1e-6), h = Math.max(maxY - minY, 1e-6);
+    var scale = Math.min(88 / w, 88 / h);
+    var dx = (100 - w * scale) / 2, dy = (100 - h * scale) / 2;
+    var svgPts = pts.map(function (p) {
+      var x = dx + (p[0] - minX) * scale;
+      var y = 100 - (dy + (p[1] - minY) * scale);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+
+    $("card").innerHTML =
+      '<div class="meta"><strong>' + esc(b.name || "未命名楼栋") + "</strong>" +
+        '<span class="badge">轮廓</span>' +
+        (b.levels ? '<span class="badge">' + b.levels + " 层</span>" : "") +
+        (typeof d.distanceMeters === "number" ? '<span class="badge">距你 ' + d.distanceMeters + "m</span>" : "") +
+      "</div>" +
+      '<svg class="outline" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="建筑轮廓"><polygon points="' + svgPts + '"></polygon></svg>' +
+      '<div class="hint">已获取建筑轮廓（OSM）。这栋楼还没有楼层图，点下面「帮这层补一张图」拍墙上的索引牌即可补全。</div>';
+  }
+
+  function locate() {
+    if (!navigator.geolocation) { $("uploadHint").textContent = "当前浏览器不支持定位"; return; }
+    $("uploadHint").textContent = "定位中…";
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      $("uploadHint").textContent = "";
+      var lat = pos.coords.latitude, lng = pos.coords.longitude;
+      fetch("/api/floor/outline?lat=" + lat + "&lng=" + lng + "&r=80")
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d.ok) renderOutline(d); else $("uploadHint").textContent = d.error || "查询失败"; })
+        .catch(function () { $("uploadHint").textContent = "查询失败"; });
+    }, function () {
+      $("uploadHint").textContent = "定位未授权，可在浏览器设置里开启";
+    }, { enableHighAccuracy: true, timeout: 10000 });
+  }
+
   $("go").addEventListener("click", search);
   $("q").addEventListener("keydown", function (e) { if (e.key === "Enter") search(); });
   $("tabs").addEventListener("click", function (e) {
@@ -188,6 +236,7 @@
     if (b) loadFloor(b.getAttribute("data-f"));
   });
   $("shot").addEventListener("click", function () { $("file").click(); });
+  $("locate").addEventListener("click", locate);
   $("file").addEventListener("change", function () {
     var f = this.files && this.files[0];
     if (!f) return;
