@@ -88,7 +88,8 @@ function parse(xml, lat, lng) {
         name: tags["name:zh"] || tags.name || tags["addr:housename"] || "",
         levels: parseInt(tags["building:levels"] || "0", 10) || null,
         height: parseFloat(tags.height || "0") || null,
-        type: tags.building || "yes"
+        type: tags.building || "yes",
+        updatedAt: String(attr(w, "timestamp") || "").slice(0, 10)
       },
       polygon: geom.map(function (p) { return [p.lng, p.lat]; }),
       center: c,

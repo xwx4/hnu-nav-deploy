@@ -22,7 +22,12 @@
   .sug button { display:block; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid var(--line); padding:10px 12px; color:var(--text); font-size:14px; font-weight:400; border-radius:0; }
   .sug button:last-child { border-bottom:0; }
   .sug small { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
-  .tabs { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; margin-bottom:12px; }
+  .tabs { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; margin-bottom:12px; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .sub { color:var(--muted); font-size:11px; margin:10px 0 6px; }
+  .cta { display:flex; flex-direction:column; gap:8px; align-items:flex-start; background:#0b1220; border:1px dashed var(--line); border-radius:10px; padding:12px; margin-top:10px; }
+  .cta strong { font-size:13px; }
+  .cta span { color:var(--muted); font-size:12px; }
   .tabs button { flex:0 0 auto; background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:13px; }
   .tabs button.on { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); font-weight:600; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px; }
@@ -55,6 +60,11 @@
   .err { color:#FCA5A5; font-size:13px; }
   footer { color:var(--muted); font-size:11px; margin-top:18px; line-height:1.7; }
   footer a { color:var(--muted); }
+  @media (max-width:380px) {
+    .search button { padding:0 12px; font-size:13px; }
+    .row .ghost { flex:1 1 46%; text-align:center; }
+    h1 { font-size:17px; }
+  }
 </style>
 </head>
 <body>
@@ -258,12 +268,24 @@
       "</svg>";
   }
 
+  function fidelity(d) {
+    var s = d.source || "";
+    var shops = d.shopCount || (d.shops ? d.shops.length : 0);
+    if (s === "osm-api" && shops > 0) return { cls: "photo", text: "地图点位" };
+    if (s === "osm-api") return { cls: "derived", text: "仅轮廓" };
+    if (s === "campus-registry") return { cls: "derived", text: "楼栋定位" };
+    if (s === "wikidata") return { cls: "derived", text: "名称定位" };
+    if (s === "nominatim") return { cls: "photo", text: d.polygon ? "地图轮廓" : "地点定位" };
+    return { cls: "derived", text: "示意" };
+  }
+
   function drawLocated() {
     var d = located || {};
     var b = d.building || {};
     var pts = d.polygon || [];
     var allShops = d.shops || [];
-    var hint = d.hint || "楼层图按建筑轮廓生成，点位来自开放地图数据；拍一张楼层索引牌即可升级为实图。";
+    var hint = d.hint || "点位来自开放地图数据，越靠左越可信：实图 › 现场拍摄 › 地图点位 › 仅轮廓。";
+    var fid = fidelity(d);
 
     if (!b.id) {
       $("card").innerHTML = '<div class="empty">附近没找到可识别的楼栋。可以直接拍这层的索引牌补图。</div>';
@@ -292,12 +314,13 @@
 
     var pinned = allShops.filter(function (s) {
       var v = lvOf(s);
-      return v === null ? locatedFloor === 1 : v === locatedFloor;
+      if (v !== null) return v === locatedFloor;
+      return n <= 1; /* 只有一层时才把无标签点位放上来，避免误导 */
     });
 
     var header =
       '<div class="meta"><strong>' + esc(b.name || "未命名楼栋") + "</strong>" +
-        '<span class="badge derived">' + (pts.length ? "轮廓生成" : "楼栋定位") + "</span>" +
+        '<span class="badge ' + fid.cls + '">' + fid.text + "</span>" +
         (b.levels ? '<span class="badge">' + b.levels + " 层</span>" : "") +
         (allShops.length ? '<span class="badge photo">' + allShops.length + " 个地点</span>" : "") +
         (typeof d.distanceMeters === "number" ? '<span class="badge">距你 ' + d.distanceMeters + "m</span>" : "") +
@@ -307,18 +330,32 @@
       ? planSvg(pts, b.levels ? locatedFloor + "F" : "平面", pinned, locatedFloor)
       : '<div class="empty" style="padding:18px 8px">已定位到楼栋，暂无轮廓</div>';
 
-    var list = "";
-    if (allShops.length) {
-      list = '<div class="list">' + allShops.slice(0, 40).map(function (s) {
-        var v = lvOf(s);
+    var onThisFloor = allShops.filter(function (s) { var v = lvOf(s); return v === locatedFloor; });
+    var unknown = allShops.filter(function (s) { return lvOf(s) === null; });
+
+    function chips(list) {
+      return list.map(function (s) {
         return '<span class="chip">' + esc(s.name) +
-          '<i>' + (v !== null ? v + "F" : "") + (s.code ? " · " + esc(s.code) : "") + "</i></span>";
-      }).join("") + "</div>";
-    } else {
-      list = '<div class="hint">这栋楼暂无可用的店铺/房间点位。拍一张楼层索引牌，就能把名字和位置补进来。</div>';
+          '<i>' + (s.code ? esc(s.code) : "") + "</i></span>";
+      }).join("");
     }
 
-    $("card").innerHTML = header + tabs + body + list + '<div class="hint">' + esc(hint) + "</div>";
+    var list = "";
+    if (onThisFloor.length) {
+      list += '<div class="sub">本层 ' + locatedFloor + "F</div><div class=\"list\">" + chips(onThisFloor) + "</div>";
+    }
+    if (unknown.length) {
+      list += '<div class="sub">楼层未标注</div><div class="list">' + chips(unknown) + "</div>";
+    }
+    if (!allShops.length) {
+      list = '<div class="cta"><strong>这栋楼还没有点位</strong><span>拍一张电梯厅的楼层索引牌，30 秒补全名字与楼层。</span>' +
+        '<button class="ghost" id="ctaShot">拍索引牌补全</button></div>';
+    }
+
+    var meta = '<div class="hint">来源：' + esc(d.source || "未知") +
+      (b.updatedAt ? " · 数据更新 " + esc(b.updatedAt) : "") + "</div>";
+
+    $("card").innerHTML = header + tabs + body + list + meta + '<div class="hint">' + esc(hint) + "</div>";
   }
 
   function renderOutline(d) {
@@ -406,6 +443,7 @@
   $("shot").addEventListener("click", function () { $("file").click(); });
   $("locate").addEventListener("click", locate);
   $("card").addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest("#ctaShot")) { $("file").click(); return; }
     var b = e.target.closest ? e.target.closest("button[data-lf]") : null;
     if (!b) return;
     locatedFloor = parseInt(b.getAttribute("data-lf"), 10) || 1;

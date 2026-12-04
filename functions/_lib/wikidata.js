@@ -1,0 +1,58 @@
+/**
+ * Wikidata 检索：补中文「部分匹配」的短板。
+ * Nominatim 不做中文分词（搜「帝国」找不到帝国大厦），Wikidata 的前缀检索可以。
+ * 返回 [{ label, description, lat, lng }]，最多 5 条。
+ */
+
+var UA = "hnu-nav/1.0 (campus floor asset resolver)";
+
+async function getJson(url) {
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 5000);
+  try {
+    var r = await fetch(url, { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function coordOf(entity) {
+  var claims = entity && entity.claims;
+  var p625 = claims && claims.P625 && claims.P625[0];
+  var v = p625 && p625.mainsnak && p625.mainsnak.datavalue && p625.mainsnak.datavalue.value;
+  if (!v || typeof v.latitude !== "number") return null;
+  return { lat: v.latitude, lng: v.longitude };
+}
+
+export async function searchPlaces(q, limit) {
+  limit = limit || 5;
+  var searchUrl = "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&language=zh&uselang=zh&limit=" +
+    limit + "&search=" + encodeURIComponent(q);
+  var s = await getJson(searchUrl);
+  var hits = (s && s.search) || [];
+  if (!hits.length) return [];
+
+  var ids = hits.map(function (h) { return h.id; }).join("|");
+  var entUrl = "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&ids=" +
+    encodeURIComponent(ids) + "&props=claims|labels&languages=zh";
+  var e = await getJson(entUrl);
+  var ents = (e && e.entities) || {};
+
+  var out = [];
+  hits.forEach(function (h) {
+    var ent = ents[h.id];
+    var c = coordOf(ent);
+    if (!c) return;
+    out.push({
+      label: h.label || (ent && ent.labels && ent.labels.zh && ent.labels.zh.value) || h.id,
+      description: h.description || "",
+      lat: c.lat,
+      lng: c.lng
+    });
+  });
+  return out;
+}

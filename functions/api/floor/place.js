@@ -8,6 +8,9 @@
 
 var UA = "hnu-nav/1.0 (campus floor asset resolver)";
 
+import { searchPlaces } from "../../_lib/wikidata.js";
+import { fetchFromOsmApi } from "../../_lib/osm-api.js";
+
 function json(data, status, cache) {
   return new Response(JSON.stringify(data), {
     status: status || 200,
@@ -35,7 +38,30 @@ export async function onRequestGet(context) {
     var resp = await fetch(api, { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal });
     if (!resp.ok) return json({ ok: false, error: "place service HTTP " + resp.status }, 502, "no-store");
     var arr = await resp.json();
-    if (!arr || !arr.length) return json({ ok: true, building: null, hint: "没有找到这个地点" }, 200, "public, max-age=600");
+    if (!arr || !arr.length) {
+      /* 中文部分匹配兜底：Wikidata 前缀检索 → 取坐标 → 再取轮廓 */
+      var wd = [];
+      try { wd = await searchPlaces(q, 5); } catch (e2) { wd = []; }
+      if (wd.length) {
+        var hit = wd[0];
+        var b = null;
+        try { b = await fetchFromOsmApi(hit.lat, hit.lng); } catch (e3) { b = null; }
+        if (b) {
+          if (!b.building.name) b.building.name = hit.label;
+          return json(Object.assign({ ok: true, matchedBy: "wikidata" }, b), 200, "public, max-age=3600");
+        }
+        return json({
+          ok: true,
+          building: { id: "wikidata:" + hit.label, name: hit.label, levels: null, height: null, type: "place" },
+          polygon: null,
+          center: { lat: hit.lat, lng: hit.lng },
+          source: "wikidata",
+          matchedBy: "wikidata",
+          hint: "已按名称定位，但周边没有可用的建筑轮廓；到现场可用「用当前位置找楼」"
+        }, 200, "public, max-age=3600");
+      }
+      return json({ ok: true, building: null, hint: "没有找到这个地点" }, 200, "public, max-age=600");
+    }
 
     var it = arr[0];
     var et = it.extratags || {};

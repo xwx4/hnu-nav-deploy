@@ -7,6 +7,7 @@
 
 import { SEED } from "../../_lib/floor-seed.js";
 import { CAMPUS_BUILDINGS } from "../../_lib/campus-buildings.js";
+import { searchPlaces } from "../../_lib/wikidata.js";
 
 var UA = "hnu-nav/1.0 (campus floor asset resolver)";
 
@@ -84,6 +85,18 @@ export async function onRequestGet(context) {
       }
     } catch (e) { /* 忽略，返回本地结果 */ }
     finally { clearTimeout(timer); }
+  }
+
+  /* Wikidata 补中文部分匹配（Nominatim 不做分词） */
+  if (q.length >= 2 && out.length < 6) {
+    try {
+      var wd = await searchPlaces(q, 6);
+      wd.forEach(function (it) {
+        if (out.length >= 10) return;
+        if (out.some(function (x) { return x.label === it.label; })) return;
+        out.push({ label: it.label, sub: it.description || "全球地点", type: "place", lat: it.lat, lng: it.lng });
+      });
+    } catch (e) { /* 忽略 */ }
   }
 
   return json({ ok: true, items: out }, 200, "public, max-age=300");
