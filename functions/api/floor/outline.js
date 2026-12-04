@@ -12,7 +12,7 @@
 
 import { wgs84ToGcj02 } from "../../_lib/floor-core.js";
 import { CAMPUS_BUILDINGS } from "../../_lib/campus-buildings.js";
-import { fetchFromOsmApi } from "../../_lib/osm-api.js";
+import { fetchFromOsmApi, fetchReverseName } from "../../_lib/osm-api.js";
 
 function json(data, status, cache) {
   return new Response(JSON.stringify(data), {
@@ -66,7 +66,13 @@ export async function onRequestGet(context) {
 
   /* 通道 1：OSM 官方 API（小 bbox），全球可用且比公共 Overpass 稳 */
   var viaApi = await fetchFromOsmApi(lat, lng);
-  if (viaApi) return json(Object.assign({ ok: true }, viaApi), 200, "public, max-age=86400");
+  if (viaApi) {
+    if (!viaApi.building.name) {
+      var nm = await fetchReverseName(lat, lng);
+      if (nm) viaApi.building.name = nm;
+    }
+    return json(Object.assign({ ok: true }, viaApi), 200, "public, max-age=86400");
+  }
 
   var query = '[out:json][timeout:10];way["building"](around:' + r + "," + lat + "," + lng + ");out tags geom;";
 

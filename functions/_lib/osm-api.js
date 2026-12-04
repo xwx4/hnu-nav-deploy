@@ -69,6 +69,24 @@ function parse(xml, lat, lng) {
   return best;
 }
 
+export async function fetchReverseName(lat, lng) {
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 4000);
+  try {
+    var resp = await fetch(
+      "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=zh-CN,zh,en&lat=" + lat + "&lon=" + lng,
+      { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal }
+    );
+    if (!resp.ok) return "";
+    var j = await resp.json();
+    return j.name || String(j.display_name || "").split(",")[0] || "";
+  } catch (e) {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchFromOsmApi(lat, lng) {
   /* 由小到大逐步扩大搜索框：先找脚下这栋，找不到再找最近的邻栋 */
   var sizes = [0.0006, 0.0015, 0.003];
