@@ -21,10 +21,22 @@ function distance(a, b) {
 
 function parse(xml, lat, lng) {
   var nodes = {};
-  (xml.match(/<node\b[^>]*\/>/g) || []).forEach(function (tag) {
-    var id = attr(tag, "id"), la = attr(tag, "lat"), lo = attr(tag, "lon");
-    if (id && la && lo) nodes[id] = { lat: parseFloat(la), lng: parseFloat(lo) };
-  });
+
+  function addNode(tagStr, inner) {
+    var id = attr(tagStr, "id"), la = attr(tagStr, "lat"), lo = attr(tagStr, "lon");
+    if (!id || !la || !lo) return;
+    var tags = {};
+    if (inner) {
+      (inner.match(/<tag\b[^>]*\/>/g) || []).forEach(function (t) {
+        tags[attr(t, "k")] = attr(t, "v");
+      });
+    }
+    nodes[id] = { lat: parseFloat(la), lng: parseFloat(lo), tags: tags };
+  }
+
+  (xml.match(/<node\b[^>]*\/>/g) || []).forEach(function (t) { addNode(t, ""); });
+  var reNode = /<node\b([^>]*)>([\s\S]*?)<\/node>/g, mn;
+  while ((mn = reNode.exec(xml))) addNode(mn[1], mn[2]);
 
   var ways = xml.match(/<way\b[^>]*>[\s\S]*?<\/way>/g) || [];
   var here = { lat: lat, lng: lng };
@@ -65,6 +77,41 @@ function parse(xml, lat, lng) {
       };
     }
   });
+
+  /* 把楼内/楼旁的 POI（店名、设施）挂到轮廓上，得到「楼层 + 近似点位」 */
+  if (best) {
+    var lons = best.polygon.map(function (p) { return p[0]; });
+    var lats = best.polygon.map(function (p) { return p[1]; });
+    var minLng = Math.min.apply(null, lons), maxLng = Math.max.apply(null, lons);
+    var minLat = Math.min.apply(null, lats), maxLat = Math.max.apply(null, lats);
+    var w = Math.max(maxLng - minLng, 1e-9), h = Math.max(maxLat - minLat, 1e-9);
+    var r3 = function (n) { return Math.round(n * 1000) / 1000; };
+    var shops = [];
+
+    Object.keys(nodes).forEach(function (id) {
+      var n = nodes[id], t = n.tags || {};
+      var name = t.name || t["name:zh"] || t.brand || "";
+      if (!name) return;
+      var kind = t.shop || t.amenity || t.office || t.tourism || t.leisure || t.craft || t.healthcare || "";
+      if (!kind) return;
+      if (distance(here, n) > 80) return;
+
+      var x = (n.lng - minLng) / w;
+      var y = 1 - (n.lat - minLat) / h;
+      if (x < -0.05 || x > 1.05 || y < -0.05 || y > 1.05) return;
+
+      shops.push({
+        name: name,
+        code: t["addr:unit"] || t.ref || "",
+        kind: kind,
+        levelRaw: t.level || t["addr:floor"] || "",
+        xy: [r3(x), r3(y)]
+      });
+    });
+
+    best.shops = shops.slice(0, 80);
+    best.shopCount = best.shops.length;
+  }
 
   return best;
 }

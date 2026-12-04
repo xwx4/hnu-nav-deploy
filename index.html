@@ -20698,9 +20698,32 @@ body.fire-mode #fireOverlay{display:flex}
 </script>
 
 <!-- 楼层图入口（全局可见，不影响原有布局） -->
-<a id="floorEntry" href="/floor" aria-label="打开楼层图" style="position:fixed;left:12px;bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:55;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:#0f172a;color:#e2e8f0;font:600 13px/1 -apple-system,'PingFang SC',sans-serif;text-decoration:none;box-shadow:0 6px 18px rgba(0,0,0,.28);border:1px solid rgba(148,163,184,.25)">
+<a id="floorEntry" href="/floor" aria-label="打开楼层图" style="position:fixed;left:12px;bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:55;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:#0f172a;color:#e2e8f0;font:600 13px/1 -apple-system,'PingFang SC',sans-serif;text-decoration:none;box-shadow:0 6px 18px rgba(0,0,0,.28);border:1px solid rgba(148,163,184,.25);transition:opacity .18s ease">
   <span style="width:8px;height:8px;border-radius:50%;background:#0FDC78;display:inline-block"></span>楼层图
 </a>
+<script>
+(function () {
+  /* 抽屉展开/有全屏浮层时隐藏入口，避免手机上按钮与面板内容重叠 */
+  var btn = document.getElementById("floorEntry");
+  if (!btn) return;
+  function sync() {
+    var sheet = document.querySelector(".bottom-sheet");
+    var busy = (sheet && sheet.classList.contains("expanded")) ||
+      document.body.classList.contains("is-admin") ||
+      !!document.querySelector(".trk-overlay:not([style*='display: none'])");
+    btn.style.opacity = busy ? "0" : "1";
+    btn.style.pointerEvents = busy ? "none" : "auto";
+  }
+  var sheet = document.querySelector(".bottom-sheet");
+  if (sheet && window.MutationObserver) {
+    new MutationObserver(sync).observe(sheet, { attributes: true, attributeFilter: ["class"] });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest(".sheet-handle")) setTimeout(sync, 320);
+  });
+  sync();
+})();
+</script>
 
 <!-- PWA Service Worker：仅在生产域名注册，避免本地调试被缓存干扰 -->
 <script>

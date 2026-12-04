@@ -14,9 +14,14 @@
   header { display:flex; align-items:baseline; gap:8px; margin-bottom:12px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .sub { color:var(--muted); font-size:12px; }
-  .search { display:flex; gap:8px; margin-bottom:12px; }
+  .search { display:flex; gap:8px; margin-bottom:12px; position:relative; }
   .search input { flex:1; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:10px 12px; font-size:14px; }
   .search button { background:var(--brand); color:var(--brand-ink); border:0; border-radius:10px; padding:0 16px; font-weight:600; font-size:14px; }
+  .sug { position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; z-index:20; box-shadow:0 12px 30px rgba(0,0,0,.35); }
+  .sug[hidden] { display:none; }
+  .sug button { display:block; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid var(--line); padding:10px 12px; color:var(--text); font-size:14px; font-weight:400; border-radius:0; }
+  .sug button:last-child { border-bottom:0; }
+  .sug small { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
   .tabs { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; margin-bottom:12px; }
   .tabs button { flex:0 0 auto; background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:13px; }
   .tabs button.on { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); font-weight:600; }
@@ -44,6 +49,8 @@
   .outline .corridor { fill:rgba(148,163,184,.10); stroke:rgba(148,163,184,.55); stroke-width:.8; stroke-dasharray:2 1.5; vector-effect:non-scaling-stroke; }
   .outline .north { fill:var(--muted); font-size:4px; font-weight:600; }
   .outline .mark { fill:var(--muted); font-size:3.4px; opacity:.8; }
+  .outline .pin circle { fill:var(--brand); stroke:#0b1220; stroke-width:.7; }
+  .outline .pin text { fill:#e2e8f0; font-size:2.7px; paint-order:stroke; stroke:#0b1220; stroke-width:.5; }
   .empty { text-align:center; color:var(--muted); padding:28px 8px; font-size:13px; }
   .err { color:#FCA5A5; font-size:13px; }
   footer { color:var(--muted); font-size:11px; margin-top:18px; line-height:1.7; }
@@ -57,8 +64,9 @@
 </header>
 
 <div class="search">
-  <input id="q" type="search" placeholder="302 / 打印店 / 教室" enterkeyhint="search">
+  <input id="q" type="search" placeholder="302 / 打印店 / 帝国大厦" enterkeyhint="search" autocomplete="off">
   <button id="go">搜</button>
+  <div id="sug" class="sug" hidden></div>
 </div>
 
 <div class="tabs" id="tabs"></div>
@@ -161,6 +169,7 @@
   function search() {
     var q = $("q").value.trim();
     if (!q) return;
+    hideSug();
     fetch("/api/floor/search?q=" + encodeURIComponent(q))
       .then(function (r) { return r.json(); })
       .then(function (d) {
@@ -201,7 +210,7 @@
 
   var located = null, locatedFloor = 1;
 
-  function planSvg(pts, label) {
+  function planSvg(pts, label, shops, floor) {
     var xs = pts.map(function (p) { return p[0]; });
     var ys = pts.map(function (p) { return p[1]; });
     var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
@@ -230,10 +239,20 @@
       grid += '<line x1="' + (dx + 8).toFixed(1) + '" y1="' + gy.toFixed(1) + '" x2="' + (dx + w * scale + 8).toFixed(1) + '" y2="' + gy.toFixed(1) + '"/>';
     }
 
+    var pins = "";
+    (shops || []).forEach(function (s) {
+      if (!s.xy) return;
+      var sx = dx + s.xy[0] * w * scale;
+      var sy = 92 - h * scale + s.xy[1] * h * scale;
+      pins += '<g class="pin"><circle cx="' + sx.toFixed(1) + '" cy="' + sy.toFixed(1) + '" r="1.6"></circle>' +
+        '<text x="' + (sx + 2).toFixed(1) + '" y="' + (sy + 1).toFixed(1) + '">' + esc(String(s.name).slice(0, 8)) + "</text></g>";
+    });
+
     return '<svg class="outline" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="楼层平面示意">' +
       '<g class="grid">' + grid + "</g>" +
       '<polygon class="wall" points="' + outer + '"></polygon>' +
       '<polygon class="corridor" points="' + inner + '"></polygon>' +
+      pins +
       '<text class="north" x="92" y="10">N</text>' +
       '<text class="mark" x="50" y="55" text-anchor="middle">' + esc(label) + " 平面示意</text>" +
       "</svg>";
@@ -243,14 +262,25 @@
     var d = located || {};
     var b = d.building || {};
     var pts = d.polygon || [];
-    var hint = d.hint || "楼层图按建筑轮廓生成，仅作方位参考；拍一张楼层索引牌即可升级为实图。";
+    var allShops = d.shops || [];
+    var hint = d.hint || "楼层图按建筑轮廓生成，点位来自开放地图数据；拍一张楼层索引牌即可升级为实图。";
 
     if (!b.id) {
       $("card").innerHTML = '<div class="empty">附近没找到可识别的楼栋。可以直接拍这层的索引牌补图。</div>';
       return;
     }
 
-    var n = b.levels && b.levels > 0 ? Math.min(b.levels, 12) : 0;
+    function lvOf(s) {
+      var m = String(s.levelRaw || "").match(/-?\d+/);
+      return m ? parseInt(m[0], 10) : null;
+    }
+
+    var maxShopLevel = 0;
+    allShops.forEach(function (s) { var v = lvOf(s); if (v !== null && v > maxShopLevel) maxShopLevel = v; });
+
+    var n = Math.max(b.levels ? Math.min(b.levels, 60) : 0, maxShopLevel);
+    if (n > 0 && locatedFloor > n) locatedFloor = n;
+
     var tabs = "";
     if (n) {
       tabs = '<div class="tabs" style="margin:0 0 10px">';
@@ -260,18 +290,35 @@
       tabs += "</div>";
     }
 
+    var pinned = allShops.filter(function (s) {
+      var v = lvOf(s);
+      return v === null ? locatedFloor === 1 : v === locatedFloor;
+    });
+
     var header =
       '<div class="meta"><strong>' + esc(b.name || "未命名楼栋") + "</strong>" +
         '<span class="badge derived">' + (pts.length ? "轮廓生成" : "楼栋定位") + "</span>" +
         (b.levels ? '<span class="badge">' + b.levels + " 层</span>" : "") +
+        (allShops.length ? '<span class="badge photo">' + allShops.length + " 个地点</span>" : "") +
         (typeof d.distanceMeters === "number" ? '<span class="badge">距你 ' + d.distanceMeters + "m</span>" : "") +
       "</div>";
 
     var body = pts.length
-      ? planSvg(pts, b.levels ? locatedFloor + "F" : "平面")
+      ? planSvg(pts, b.levels ? locatedFloor + "F" : "平面", pinned, locatedFloor)
       : '<div class="empty" style="padding:18px 8px">已定位到楼栋，暂无轮廓</div>';
 
-    $("card").innerHTML = header + tabs + body + '<div class="hint">' + esc(hint) + "</div>";
+    var list = "";
+    if (allShops.length) {
+      list = '<div class="list">' + allShops.slice(0, 40).map(function (s) {
+        var v = lvOf(s);
+        return '<span class="chip">' + esc(s.name) +
+          '<i>' + (v !== null ? v + "F" : "") + (s.code ? " · " + esc(s.code) : "") + "</i></span>";
+      }).join("") + "</div>";
+    } else {
+      list = '<div class="hint">这栋楼暂无可用的店铺/房间点位。拍一张楼层索引牌，就能把名字和位置补进来。</div>';
+    }
+
+    $("card").innerHTML = header + tabs + body + list + '<div class="hint">' + esc(hint) + "</div>";
   }
 
   function renderOutline(d) {
@@ -302,6 +349,53 @@
       $("uploadHint").textContent = "定位未授权，可在浏览器设置里开启";
     }, { enableHighAccuracy: true, timeout: 10000 });
   }
+
+  var sugItems = [], sugTimer = null;
+
+  function hideSug() { $("sug").hidden = true; }
+
+  function renderSug(items) {
+    sugItems = items;
+    if (!items.length) { hideSug(); return; }
+    $("sug").innerHTML = items.map(function (it, i) {
+      return '<button type="button" data-i="' + i + '">' + esc(it.label) +
+        (it.sub ? "<small>" + esc(it.sub) + "</small>" : "") + "</button>";
+    }).join("");
+    $("sug").hidden = false;
+  }
+
+  function suggest(q) {
+    fetch("/api/floor/suggest?q=" + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if ($("q").value.trim() === q) renderSug(d.items || []); })
+      .catch(function () { });
+  }
+
+  $("q").addEventListener("input", function () {
+    var v = this.value.trim();
+    clearTimeout(sugTimer);
+    if (!v) { hideSug(); return; }
+    sugTimer = setTimeout(function () { suggest(v); }, 250);
+  });
+
+  $("q").addEventListener("keydown", function (e) {
+    if (e.key === "Escape") hideSug();
+  });
+
+  $("sug").addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("button[data-i]") : null;
+    if (!b) return;
+    var it = sugItems[parseInt(b.getAttribute("data-i"), 10)];
+    hideSug();
+    if (!it) return;
+    $("q").value = it.label;
+    if (it.type === "place" && !isNaN(it.lat) && !isNaN(it.lng)) { locateAt(it.lat, it.lng); return; }
+    search();
+  });
+
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest(".search")) hideSug();
+  });
 
   $("go").addEventListener("click", search);
   $("q").addEventListener("keydown", function (e) { if (e.key === "Enter") search(); });
