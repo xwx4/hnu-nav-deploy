@@ -34,6 +34,12 @@
   .cta-row { display:flex; gap:8px; flex-wrap:wrap; }
   .toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#16213a; color:var(--text); border:1px solid var(--line); padding:10px 14px; border-radius:999px; font-size:13px; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.35); }
   .toast[hidden] { display:none; }
+  .sheet { position:fixed; left:0; right:0; bottom:0; background:var(--panel); border-top:1px solid var(--line); border-radius:16px 16px 0 0; padding:16px calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); z-index:80; box-shadow:0 -10px 30px rgba(0,0,0,.45); max-height:82vh; overflow:auto; }
+  .sheet[hidden] { display:none; }
+  .sheet-head { font-size:14px; margin-bottom:8px; color:var(--muted); }
+  .sheet-head b { color:var(--text); }
+  #sheetThumb { max-height:110px; max-width:100%; border-radius:8px; display:block; margin-bottom:10px; }
+  #roomsInput { width:100%; min-height:96px; background:#0b1220; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:10px; font-size:16px; font-family:inherit; resize:vertical; box-sizing:border-box; }
   .tabs button { flex:0 0 auto; background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:13px; }
   .tabs button.on { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); font-weight:600; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px; }
@@ -90,6 +96,15 @@
 <div class="tabs" id="tabs"></div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="photoSheet" class="sheet" hidden>
+  <div class="sheet-head">补全 <b id="sheetTitle"></b></div>
+  <img id="sheetThumb" alt="索引牌预览">
+  <textarea id="roomsInput" placeholder="每行一个，例如：&#10;3F 星巴克&#10;301 打印店&#10;302 自习室"></textarea>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost" id="sheetCancel">取消</button>
+    <button id="sheetGen">生成楼层图</button>
+  </div>
+</div>
 <div class="card" id="card">
   <div class="empty">输入房间号或点上面的楼层查看</div>
 </div>
@@ -342,6 +357,15 @@
     var b = d.building || {};
     var pts = d.polygon || [];
     var allShops = d.shops || [];
+    /* 本机补录过的楼层数据优先合并进来 */
+    var savedShops = b.id ? loadLocal(b.id, locatedFloor) : null;
+    if (savedShops && savedShops.length) {
+      var have = {};
+      allShops.forEach(function (s) { have[s.name + "|" + (s.code || "")] = 1; });
+      savedShops.forEach(function (s) {
+        if (!have[s.name + "|" + (s.code || "")]) allShops.push(s);
+      });
+    }
     var hint = d.hint || "点位来自开放地图数据，越靠左越可信：实图 › 现场拍摄 › 地图点位 › 仅轮廓。";
     if (d.aiNote) hint = d.aiNote + " " + hint;
     var fid = fidelity(d);
@@ -476,6 +500,80 @@
     toastTimer = setTimeout(function () { t.hidden = true; }, 2000);
   }
 
+  var pendingPhoto = "";
+
+  function lsKey(bid, fl) { return "fa:" + bid + ":" + fl; }
+  function saveLocal(bid, fl, shops) {
+    try { localStorage.setItem(lsKey(bid, fl), JSON.stringify(shops || [])); } catch (e) { }
+  }
+  function loadLocal(bid, fl) {
+    try { var s = localStorage.getItem(lsKey(bid, fl)); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+  }
+
+  /* 每行一个：可选「3F」前缀，末尾数字/编号视为铺位号 */
+  function parseRooms(text, floorN) {
+    var out = [];
+    String(text || "").split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      var lv = null;
+      var m = line.match(/^(B?\d+)\s*(?:F|层|楼)\s+(.+)$/i);
+      if (m) { lv = m[1].toUpperCase(); line = m[2].trim(); }
+      if (lv !== null) {
+        var norm = lv.charAt(0) === "B" ? String(-parseInt(lv.slice(1), 10)) : String(parseInt(lv, 10));
+        if (String(floorN) !== norm) return;
+      }
+      if (!line) return;
+      var parts = line.split(/\s+/);
+      var code = "";
+      if (parts.length > 1 && /^[A-Za-z]?\d[\w-]*$/.test(parts[parts.length - 1])) code = parts.pop();
+      out.push({ name: parts.join(" "), code: code });
+    });
+    return out;
+  }
+
+  function submitPhoto() {
+    if (!located || !located.building) { toast("先搜索或定位一栋楼"); return; }
+    if (!pendingPhoto) { toast("先选择索引牌照片"); return; }
+    var rooms = parseRooms($("roomsInput").value, locatedFloor);
+    if (!rooms.length) { toast("至少写一个店名或房号"); return; }
+
+    var btn = $("sheetGen");
+    btn.disabled = true;
+    btn.textContent = "生成中…";
+
+    fetch("/api/floor/photo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        buildingId: located.building.id || located.building.name,
+        buildingName: located.building.name || "",
+        rawLevel: locatedFloor + "F",
+        image: pendingPhoto,
+        polygon: located.polygon || [],
+        rooms: rooms,
+        note: "楼层索引牌现场采集"
+      })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      btn.disabled = false;
+      btn.textContent = "生成楼层图";
+      if (!d.ok) { toast(d.hint || d.error || "生成失败"); return; }
+      var shops = (d.asset && d.asset.shops) || [];
+      located.shops = shops;
+      located.shopCount = shops.length;
+      located.source = "photo";
+      located.hint = "现场采集 · 待审核";
+      saveLocal(located.building.id || located.building.name, locatedFloor, shops);
+      $("photoSheet").hidden = true;
+      drawLocated();
+      toast(d.persisted ? "已保存到云端" : "已保存到本机（云端未绑定存储）");
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = "生成楼层图";
+      toast("生成失败");
+    });
+  }
+
   function hideSug() { $("sug").hidden = true; }
 
   function renderSug(items) {
@@ -554,29 +652,24 @@
   $("file").addEventListener("change", function () {
     var f = this.files && this.files[0];
     if (!f) return;
-    $("uploadHint").textContent = "处理中…";
+    $("uploadHint").textContent = "读取图片…";
     compress(f, function (dataUrl) {
       if (!dataUrl) { $("uploadHint").textContent = "图片读取失败"; return; }
-      fetch("/api/floor/photo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          buildingId: state.buildingId,
-          buildingName: state.building,
-          rawLevel: state.floor,
-          image: dataUrl,
-          note: "楼层索引牌现场拍摄"
-        })
-      }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.ok) {
-          $("uploadHint").textContent = "已提交，待审核";
-          loadFloor(state.floor);
-        } else {
-          $("uploadHint").textContent = d.hint || d.error || "提交失败";
-        }
-      }).catch(function () { $("uploadHint").textContent = "提交失败"; });
+      $("uploadHint").textContent = "";
+      pendingPhoto = dataUrl;
+      $("sheetThumb").src = dataUrl;
+      var nm = located && located.building && located.building.name
+        ? located.building.name
+        : ((state && state.building) || "这栋楼");
+      $("sheetTitle").textContent = nm + " · " + (located ? locatedFloor + "F" : ((state && state.floor) || ""));
+      $("roomsInput").value = "";
+      $("photoSheet").hidden = false;
+      setTimeout(function () { $("roomsInput").focus(); }, 120);
     });
   });
+
+  $("sheetCancel").addEventListener("click", function () { $("photoSheet").hidden = true; });
+  $("sheetGen").addEventListener("click", submitPhoto);
 
   renderTabs(["1F", "2F", "3F", "4F"]);
   var qs = new URLSearchParams(location.search);

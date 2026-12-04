@@ -11,7 +11,7 @@
  *       绑定名称 FLOOR_KV（与 /api/floor 共用）
  */
 
-import { buildAsset, normalizeLevel } from "../../_lib/floor-core.js";
+import { buildAsset, normalizeLevel, layoutByPolygon } from "../../_lib/floor-core.js";
 
 function json(data, status) {
   return new Response(JSON.stringify(data), {
@@ -36,15 +36,20 @@ export async function onRequestPost(context) {
   if (image.length > 3.5 * 1024 * 1024) return json({ error: "image too large (max ~3.5MB base64)" }, 413);
 
   var KV = env && env.FLOOR_KV;
-  if (!KV || typeof KV.put !== "function") {
-    return json({
-      error: "KV namespace FLOOR_KV not bound",
-      hint: "在 Cloudflare Pages → Settings → Functions → KV namespace bindings 中绑定名称 FLOOR_KV"
-    }, 503);
-  }
-
   var lv = normalizeLevel(rawLevel);
   var level = lv.level == null ? rawLevel : String(lv.level);
+
+  /* 名单：优先 rooms（可带楼层前缀），缺失坐标时用轮廓规则布局补齐 */
+  var rooms = Array.isArray(body.rooms) && body.rooms.length ? body.rooms
+    : (Array.isArray(body.shops) ? body.shops : []);
+
+  var needLayout = rooms.some(function (s) { return !Array.isArray(s.xy); });
+  var confidence = null;
+  if (needLayout) {
+    var laid = layoutByPolygon(body.polygon || [], rooms, lv.level);
+    rooms = laid.shops;
+    confidence = laid.confidence;
+  }
 
   var asset = buildAsset({
     assetId: buildingId + "-" + level + "F-photo",
@@ -53,7 +58,7 @@ export async function onRequestPost(context) {
     level: { raw: rawLevel },
     kind: "photo",
     image: { url: image, type: "raster" },
-    shops: Array.isArray(body.shops) ? body.shops : [],
+    shops: rooms,
     provenance: {
       source: "photo",
       license: "authorized",
@@ -65,28 +70,40 @@ export async function onRequestPost(context) {
   asset.status = "pending";
 
   var key = "floor:asset:" + buildingId + ":" + level;
-  await KV.put(key, JSON.stringify(asset));
+  var persisted = false;
+  if (KV && typeof KV.put === "function") {
+    await KV.put(key, JSON.stringify(asset));
+    persisted = true;
 
-  /* 维护一份轻量索引，供 /api/floor/search 使用 */
-  try {
-    var idxRaw = await KV.get("floor:index");
-    var idx = idxRaw ? JSON.parse(idxRaw) : [];
-    idx = idx.filter(function (x) { return x.key !== key; });
-    idx.push({
-      key: key,
-      buildingId: buildingId,
-      buildingName: asset.buildingName,
-      level: level,
-      raw: rawLevel,
-      status: "pending",
-      names: asset.shops.map(function (s) { return s.name || s.code; }).filter(Boolean).slice(0, 200),
-      updatedAt: asset.provenance.collectedAt
-    });
-    if (idx.length > 500) idx = idx.slice(idx.length - 500);
-    await KV.put("floor:index", JSON.stringify(idx));
-  } catch (e) { /* 索引失败不影响主数据 */ }
+    /* 维护一份轻量索引，供 /api/floor/search 使用 */
+    try {
+      var idxRaw = await KV.get("floor:index");
+      var idx = idxRaw ? JSON.parse(idxRaw) : [];
+      idx = idx.filter(function (x) { return x.key !== key; });
+      idx.push({
+        key: key,
+        buildingId: buildingId,
+        buildingName: asset.buildingName,
+        level: level,
+        raw: rawLevel,
+        status: "pending",
+        names: asset.shops.map(function (s) { return s.name || s.code; }).filter(Boolean).slice(0, 200),
+        updatedAt: asset.provenance.collectedAt
+      });
+      if (idx.length > 500) idx = idx.slice(idx.length - 500);
+      await KV.put("floor:index", JSON.stringify(idx));
+    } catch (e) { /* 索引失败不影响主数据 */ }
+  }
 
-  return json({ ok: true, assetId: asset.assetId, status: "pending", asset: asset });
+  return json({
+    ok: true,
+    assetId: asset.assetId,
+    status: "pending",
+    persisted: persisted,
+    confidence: confidence,
+    hint: persisted ? "" : "云端未绑定 FLOOR_KV，本次结果只保存在本机",
+    asset: asset
+  });
 }
 
 export async function onRequestGet() {
