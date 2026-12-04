@@ -49,7 +49,7 @@ export async function onRequestGet(context) {
   ];
 
   try {
-    var data = null, lastStatus = 0;
+    var data = null, lastStatus = 0, lastErr = "";
     for (var i = 0; i < endpoints.length && !data; i++) {
       try {
         var resp = await fetch(endpoints[i], {
@@ -62,10 +62,16 @@ export async function onRequestGet(context) {
           body: "data=" + encodeURIComponent(query)
         });
         lastStatus = resp.status;
-        if (resp.ok) data = await resp.json();
-      } catch (e) { /* 换下一个镜像 */ }
+        var txt = await resp.text();
+        if (resp.ok && txt) {
+          try { data = JSON.parse(txt); }
+          catch (e2) { lastErr = "bad json: " + txt.slice(0, 100).replace(/\s+/g, " "); }
+        } else if (!resp.ok) {
+          lastErr = "HTTP " + resp.status + " " + txt.slice(0, 80).replace(/\s+/g, " ");
+        }
+      } catch (e) { lastErr = String(e && e.message || e); }
     }
-    if (!data) return json({ ok: false, error: "overpass unavailable (HTTP " + lastStatus + ")" }, 502, "no-store");
+    if (!data) return json({ ok: false, error: "overpass unavailable (HTTP " + lastStatus + ")", detail: lastErr }, 502, "no-store");
 
     var list = (data.elements || []).filter(function (e) { return e.type === "way" && e.geometry && e.geometry.length > 2; });
     if (!list.length) return json({ ok: true, building: null, hint: "附近没有带建筑轮廓的 OSM 数据" }, 200, "public, max-age=3600");
