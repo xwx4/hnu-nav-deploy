@@ -51,7 +51,7 @@ export async function onRequestGet(context) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 5000);
     try {
-      var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
+      var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=20&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
       var resp = await fetch(api, { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal });
       if (resp.ok) {
         var arr = await resp.json();
