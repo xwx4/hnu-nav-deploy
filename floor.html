@@ -28,6 +28,7 @@
   .cta { display:flex; flex-direction:column; gap:8px; align-items:flex-start; background:#0b1220; border:1px dashed var(--line); border-radius:10px; padding:12px; margin-top:10px; }
   .cta strong { font-size:13px; }
   .cta span { color:var(--muted); font-size:12px; }
+  .cta-row { display:flex; gap:8px; flex-wrap:wrap; }
   .tabs button { flex:0 0 auto; background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:13px; }
   .tabs button.on { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); font-weight:600; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px; }
@@ -166,6 +167,49 @@
       .catch(function () { $("card").innerHTML = '<div class="empty err">加载失败，请检查网络</div>'; });
   }
 
+  var ANCHORS = { "东": [0.82, 0.5], "南": [0.5, 0.82], "西": [0.18, 0.5], "北": [0.5, 0.18], "中": [0.5, 0.5] };
+  var aiBusy = false;
+
+  function aiGuess() {
+    if (aiBusy || !located || !located.building) return;
+    aiBusy = true;
+    var btn = $("ctaAI");
+    if (btn) { btn.textContent = "推测中…"; btn.disabled = true; }
+
+    fetch("/api/floor/ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: located.building.name })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        aiBusy = false;
+        if (!d.ok || !d.floors || !d.floors.length) {
+          var b2 = $("ctaAI");
+          if (b2) { b2.textContent = "AI 没有把握，建议拍照补全"; b2.disabled = true; }
+          return;
+        }
+        var shops = located.shops || [];
+        d.floors.forEach(function (f) {
+          var lv = parseInt(f.level, 10);
+          (f.shops || []).forEach(function (s) {
+            var a = ANCHORS[s.anchor] || ANCHORS["中"];
+            shops.push({ name: s.name, levelRaw: String(lv), xy: a, ai: true });
+          });
+        });
+        located.shops = shops;
+        located.shopCount = shops.length;
+        located.source = "ai";
+        located.aiNote = d.disclaimer;
+        drawLocated();
+      })
+      .catch(function () {
+        aiBusy = false;
+        var b3 = $("ctaAI");
+        if (b3) { b3.textContent = "AI 推测失败，点击重试"; b3.disabled = false; }
+      });
+  }
+
   function searchPlace(q) {
     pendingQuery = q;
     $("card").innerHTML = '<div class="empty">正在全球查找「' + esc(q) + "」…</div>";
@@ -273,6 +317,7 @@
   function fidelity(d) {
     var s = d.source || "";
     var shops = d.shopCount || (d.shops ? d.shops.length : 0);
+    if (s === "ai") return { cls: "derived", text: "AI 推测" };
     if (s === "osm-api" && shops > 0) return { cls: "photo", text: "地图点位" };
     if (s === "osm-api") return { cls: "derived", text: "仅轮廓" };
     if (s === "campus-registry") return { cls: "derived", text: "楼栋定位" };
@@ -287,6 +332,7 @@
     var pts = d.polygon || [];
     var allShops = d.shops || [];
     var hint = d.hint || "点位来自开放地图数据，越靠左越可信：实图 › 现场拍摄 › 地图点位 › 仅轮廓。";
+    if (d.aiNote) hint = d.aiNote + " " + hint;
     var fid = fidelity(d);
 
     if (!b.id) {
@@ -365,7 +411,8 @@
     }
     if (!allShops.length) {
       list = '<div class="cta"><strong>这栋楼还没有点位</strong><span>拍一张电梯厅的楼层索引牌，30 秒补全名字与楼层。</span>' +
-        '<button class="ghost" id="ctaShot">拍索引牌补全</button></div>';
+        '<div class="cta-row"><button class="ghost" id="ctaShot">拍索引牌补全</button>' +
+        '<button class="ghost" id="ctaAI">AI 推测这层</button></div></div>';
     }
 
     var meta = '<div class="hint">来源：' + esc(d.source || "未知") +
@@ -460,6 +507,7 @@
   $("locate").addEventListener("click", locate);
   $("card").addEventListener("click", function (e) {
     if (e.target.closest && e.target.closest("#ctaShot")) { $("file").click(); return; }
+    if (e.target.closest && e.target.closest("#ctaAI")) { aiGuess(); return; }
     var b = e.target.closest ? e.target.closest("button[data-lf]") : null;
     if (!b) return;
     locatedFloor = parseInt(b.getAttribute("data-lf"), 10) || 1;
