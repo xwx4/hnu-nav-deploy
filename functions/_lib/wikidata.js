@@ -28,8 +28,40 @@ function coordOf(entity) {
   return { lat: v.latitude, lng: v.longitude };
 }
 
+/* 中文维基的检索排序比 Wikidata 更贴近日常叫法（如「帝国」→「帝国大厦」） */
+async function searchWikipedia(q, limit) {
+  var u1 = "https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&list=search&srlimit=" +
+    limit + "&srsearch=" + encodeURIComponent(q);
+  var s = await getJson(u1);
+  var hits = (s && s.query && s.query.search) || [];
+  if (!hits.length) return [];
+
+  var titles = hits.map(function (h) { return h.title; });
+  var u2 = "https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=coordinates&colimit=max&titles=" +
+    encodeURIComponent(titles.join("|"));
+  var c = await getJson(u2);
+  var pages = (c && c.query && c.query.pages) || {};
+  var byTitle = {};
+  Object.keys(pages).forEach(function (k) {
+    var p = pages[k];
+    if (p.coordinates && p.coordinates[0]) byTitle[p.title] = p.coordinates[0];
+  });
+
+  var out = [];
+  titles.forEach(function (t) {
+    var co = byTitle[t];
+    if (!co) return;
+    out.push({ label: t, description: "", lat: co.lat, lng: co.lon });
+  });
+  return out;
+}
+
 export async function searchPlaces(q, limit) {
   limit = limit || 5;
+
+  var wiki = [];
+  try { wiki = await searchWikipedia(q, limit); } catch (e0) { wiki = []; }
+  if (wiki.length) return wiki;
   var searchUrl = "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&language=zh&uselang=zh&limit=" +
     limit + "&search=" + encodeURIComponent(q);
   var s = await getJson(searchUrl);
