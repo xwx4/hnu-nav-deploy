@@ -32,6 +32,8 @@
   .cta strong { font-size:13px; }
   .cta span { color:var(--muted); font-size:12px; }
   .cta-row { display:flex; gap:8px; flex-wrap:wrap; }
+  .toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#16213a; color:var(--text); border:1px solid var(--line); padding:10px 14px; border-radius:999px; font-size:13px; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+  .toast[hidden] { display:none; }
   .tabs button { flex:0 0 auto; background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:13px; }
   .tabs button.on { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); font-weight:600; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px; }
@@ -87,6 +89,7 @@
 
 <div class="tabs" id="tabs"></div>
 
+<div id="toast" class="toast" hidden></div>
 <div class="card" id="card">
   <div class="empty">输入房间号或点上面的楼层查看</div>
 </div>
@@ -460,7 +463,16 @@
     }, { enableHighAccuracy: true, timeout: 10000 });
   }
 
-  var sugItems = [], sugTimer = null;
+  var sugItems = [], sugTimer = null, toastTimer = null;
+
+  function toast(msg) {
+    var t = $("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2000);
+  }
 
   function hideSug() { $("sug").hidden = true; }
 
@@ -523,7 +535,11 @@
     if (chip) {
       var nm = decodeURIComponent(chip.getAttribute("data-name") || "");
       var lv = parseInt(chip.getAttribute("data-lv"), 10);
-      if (!isNaN(lv)) locatedFloor = lv;
+      if (isNaN(lv)) {
+        toast("「" + nm + "」未标注楼层，可在现场拍牌补全");
+        return;
+      }
+      locatedFloor = lv;
       pendingQuery = nm;
       drawLocated();
       return;
