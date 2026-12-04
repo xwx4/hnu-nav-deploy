@@ -55,22 +55,32 @@ export async function onRequestGet(context) {
       var resp = await fetch(api, { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal });
       if (resp.ok) {
         var arr = await resp.json();
+        var cands = [];
         (arr || []).forEach(function (it) {
-          if (out.length >= 10) return;
           var label = it.name || String(it.display_name || "").split(",")[0];
           if (!label) return;
-          /* 只保留与输入确实相关的候选，避免「帝国」联想出「弟国」 */
-          if (String(label).toLowerCase().indexOf(lower) < 0 &&
-              String(it.display_name || "").toLowerCase().indexOf(lower) < 0) return;
           if (out.some(function (x) { return x.label === label; })) return;
-          out.push({
-            label: label,
-            sub: String(it.display_name || "").split(",").slice(1, 3).join(", ").trim(),
-            type: "place",
-            lat: parseFloat(it.lat),
-            lng: parseFloat(it.lon)
+          /* 字符重合度：过滤「帝国→弟国」这类噪声，同时保留「长沙国金中心→长沙国际金融中心」 */
+          var text = String(label) + " " + String(it.display_name || "");
+          var rel = 0, lowText = text.toLowerCase();
+          for (var i = 0; i < lower.length; i++) {
+            if (lowText.indexOf(lower[i]) >= 0) rel++;
+          }
+          rel = lower.length ? rel / lower.length : 0;
+          if (rel < 0.6) return;
+          cands.push({
+            rel: rel,
+            item: {
+              label: label,
+              sub: String(it.display_name || "").split(",").slice(1, 3).join(", ").trim(),
+              type: "place",
+              lat: parseFloat(it.lat),
+              lng: parseFloat(it.lon)
+            }
           });
         });
+        cands.sort(function (a, b) { return b.rel - a.rel; });
+        cands.forEach(function (c) { if (out.length < 10) out.push(c.item); });
       }
     } catch (e) { /* 忽略，返回本地结果 */ }
     finally { clearTimeout(timer); }
