@@ -90,7 +90,7 @@ export async function onRequestGet(context) {
   /* Wikidata 补中文部分匹配（Nominatim 不做分词） */
   if (q.length >= 2 && out.length < 6) {
     try {
-      var wd = await searchPlaces(q, 6);
+      var wd = await searchPlaces(q, 12);
       wd.forEach(function (it) {
         if (out.length >= 10) return;
         if (out.some(function (x) { return x.label === it.label; })) return;

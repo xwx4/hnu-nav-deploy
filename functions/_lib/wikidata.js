@@ -58,8 +58,10 @@ export async function searchPlaces(q, limit) {
     });
   });
 
-  /* 以输入开头的优先，其次更短的名称（「帝国大厦」优先于「伦敦帝国学院」） */
+  /* 完全匹配 > 以输入开头 > 更短名称（「帝国大厦」优先于「伦敦帝国学院」） */
   out.sort(function (a, b) {
+    var ae = a.label === q ? 0 : 1, be = b.label === q ? 0 : 1;
+    if (ae !== be) return ae - be;
     if (a._start !== b._start) return a._start - b._start;
     return a._len - b._len;
   });

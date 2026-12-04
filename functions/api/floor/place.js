@@ -80,7 +80,7 @@ export async function onRequestGet(context) {
 
     if (rel < 0.6) {
       var wd2 = [];
-      try { wd2 = await searchPlaces(q, 8); } catch (e4) { wd2 = []; }
+      try { wd2 = await searchPlaces(q, 12); } catch (e4) { wd2 = []; }
       if (wd2.length) {
         var w2 = wd2[0];
         var b2 = null;
