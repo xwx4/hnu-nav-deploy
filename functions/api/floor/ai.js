@@ -21,11 +21,15 @@ function json(data, status) {
 
 function pickModel(list) {
   var ids = (list || []).map(function (m) { return m.id; });
-  var prefer = ["kimi", "deepseek", "glm", "qwen", "hunyuan"];
+  /* 已验证可用的对话模型优先；避免选到 3D/图像/嵌入类服务 */
+  var prefer = ["kimi-k3", "deepseek-v4-pro", "glm-5.4", "glm-5.3", "hy4", "minimax-m4", "step-5"];
   for (var i = 0; i < prefer.length; i++) {
-    for (var j = 0; j < ids.length; j++) {
-      if (String(ids[j]).toLowerCase().indexOf(prefer[i]) >= 0) return ids[j];
-    }
+    if (ids.indexOf(prefer[i]) >= 0) return prefer[i];
+  }
+  for (var j = 0; j < ids.length; j++) {
+    var id = String(ids[j]).toLowerCase();
+    if (/3d|image|embed|rerank|tts|asr|video|polygen|texture/.test(id)) continue;
+    if (/kimi|deepseek|glm|hy4|minimax|step|qwen|hunyuan/.test(id)) return ids[j];
   }
   return ids[0] || "";
 }
@@ -47,15 +51,20 @@ export async function onRequestPost(context) {
   var name = String((body && body.name) || "").trim();
   if (!name) return json({ ok: false, error: "missing name" }, 400);
 
-  var model = "";
+  var ids = [];
   try {
     var mr = await fetch(MODELS, { headers: { "Authorization": "Bearer " + key } });
     if (mr.ok) {
       var mj = await mr.json();
-      model = pickModel(mj && mj.data);
+      ids = ((mj && mj.data) || []).map(function (m) { return m.id; });
     }
   } catch (e) { /* 用默认模型名兜底 */ }
-  if (!model) model = "kimi-k3";
+
+  var primary = pickModel(ids);
+  var candidates = [];
+  [primary, "kimi-k3", "deepseek-v4-pro", "glm-5.3", "hy4"].forEach(function (m) {
+    if (m && candidates.indexOf(m) < 0) candidates.push(m);
+  });
 
   var prompt =
     "你是建筑楼层信息整理助手。请仅依据你**确知的公开信息**回答，不要编造品牌。\n" +
@@ -65,54 +74,59 @@ export async function onRequestPost(context) {
     "每层最多 8 个，anchor 只能是 东/南/西/北/中 之一。\n" +
     "只输出 JSON，格式：{\"floors\":[{\"level\":3,\"shops\":[{\"name\":\"星巴克\",\"anchor\":\"东\"}]}]}";
 
-  var ctrl = new AbortController();
-  var timer = setTimeout(function () { ctrl.abort(); }, 25000);
-  try {
-    var resp = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        model: model,
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.1,
-        max_tokens: 900
-      })
-    });
-    if (!resp.ok) {
-      var t = await resp.text();
-      return json({ ok: false, error: "AI HTTP " + resp.status + ": " + t.slice(0, 160) }, 502);
-    }
-    var j = await resp.json();
-    var text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-    var parsed = extractJson(text);
-    var floors = (parsed && parsed.floors) || [];
-
-    /* 结构清洗 */
-    floors = floors.filter(function (f) {
-      return f && typeof f.level !== "undefined" && Array.isArray(f.shops);
-    }).map(function (f) {
-      return {
-        level: parseInt(f.level, 10),
-        shops: f.shops.filter(function (s) { return s && s.name; }).slice(0, 8).map(function (s) {
-          var a = String(s.anchor || "中");
-          if (["东", "南", "西", "北", "中"].indexOf(a) < 0) a = "中";
-          return { name: String(s.name).slice(0, 24), anchor: a };
+  var lastErr = "";
+  for (var ci = 0; ci < candidates.length; ci++) {
+    var model = candidates[ci];
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+    try {
+      var resp = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model: model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.1,
+          max_tokens: 900
         })
-      };
-    });
+      });
+      if (!resp.ok) {
+        var t = await resp.text();
+        lastErr = "HTTP " + resp.status + ": " + t.slice(0, 140);
+        continue;
+      }
+      var j = await resp.json();
+      var text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+      var parsed = extractJson(text);
+      var floors = (parsed && parsed.floors) || [];
 
-    return json({
-      ok: true,
-      kind: "ai",
-      building: name,
-      floors: floors,
-      model: model,
-      disclaimer: "AI 推测，未经核实；仅用于提示可能的位置，请以现场索引牌为准。"
-    });
-  } catch (e) {
-    return json({ ok: false, error: "AI 请求失败：" + (e.message || String(e)) }, 502);
-  } finally {
-    clearTimeout(timer);
+      floors = floors.filter(function (f) {
+        return f && typeof f.level !== "undefined" && Array.isArray(f.shops);
+      }).map(function (f) {
+        return {
+          level: parseInt(f.level, 10),
+          shops: f.shops.filter(function (s) { return s && s.name; }).slice(0, 8).map(function (s) {
+            var a = String(s.anchor || "中");
+            if (["东", "南", "西", "北", "中"].indexOf(a) < 0) a = "中";
+            return { name: String(s.name).slice(0, 24), anchor: a };
+          })
+        };
+      });
+
+      return json({
+        ok: true,
+        kind: "ai",
+        building: name,
+        floors: floors,
+        model: model,
+        disclaimer: "AI 推测，未经核实；仅用于提示可能的位置，请以现场索引牌为准。"
+      });
+    } catch (e) {
+      lastErr = e.message || String(e);
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return json({ ok: false, error: "AI 请求失败：" + lastErr }, 502);
 }
