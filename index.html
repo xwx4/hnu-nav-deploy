@@ -1714,6 +1714,14 @@ body.no-motion .layer-base.plan-loading::after { animation: none; }
 <!-- Tesseract.js：前端 OCR，识别错题图片中的题目文字 -->
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.5/dist/tesseract.min.js"></script>
 
+<!-- PWA：可添加到桌面、离线打开 -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="湖大导航">
+<meta name="mobile-web-app-capable" content="yes">
+
 </head>
 <body>
     <!-- 顶部导航栏（固定） -->
@@ -20686,6 +20694,17 @@ body.fire-mode #fireOverlay{display:flex}
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initDev);
     else initDev();
+})();
+</script>
+
+<!-- PWA Service Worker：仅在生产域名注册，避免本地调试被缓存干扰 -->
+<script>
+(function () {
+  if (!("serviceWorker" in navigator)) return;
+  if (location.protocol !== "https:") return;
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js").catch(function () { /* 注册失败不影响主功能 */ });
+  });
 })();
 </script>
 
