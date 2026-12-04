@@ -15,6 +15,6 @@
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "查楼层", "short_name": "楼层", "url": "/floor.html" }
+    { "name": "查楼层", "short_name": "楼层", "url": "/floor" }
   ]
 }
