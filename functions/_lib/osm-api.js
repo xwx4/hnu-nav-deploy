@@ -8,6 +8,8 @@
 
 var UA = "hnu-nav/1.0 (campus floor asset resolver)";
 
+import { normalizeUnit, floorNormOf } from "./floor-core.js";
+
 function attr(tag, name) {
   var m = tag.match(new RegExp(name + '="([^"]*)"'));
   return m ? m[1] : "";
@@ -132,9 +134,15 @@ function parse(xml, lat, lng) {
       shops.push({
         name: name,
         code: t["addr:unit"] || t.ref || "",
+        unit_norm: normalizeUnit(t["addr:unit"] || t.ref || ""),
         kind: kind,
         levelRaw: t.level || t["addr:floor"] || "",
-        xy: [r3(x), r3(y)]
+        floor_norm: floorNormOf(t.level || t["addr:floor"] || ""),
+        xy: [r3(x), r3(y)],
+        anchor: x < 0.34 ? "西" : (x > 0.66 ? "东" : (y < 0.34 ? "北" : (y > 0.66 ? "南" : "中"))),
+        bind_status: "poi",
+        score: 1,
+        source: "poi"
       });
     });
 

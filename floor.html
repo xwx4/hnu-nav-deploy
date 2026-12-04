@@ -352,8 +352,10 @@
     }
 
     function lvOf(s) {
-      var m = String(s.levelRaw || "").match(/-?\d+/);
-      return m ? parseInt(m[0], 10) : null;
+      var fn = s.floor_norm;
+      if (fn !== null && fn !== undefined && fn !== "" && !isNaN(parseFloat(fn))) return parseFloat(fn);
+      var m = String(s.levelRaw || "").match(/-?\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : null;
     }
 
     var maxShopLevel = 0;

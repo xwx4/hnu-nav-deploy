@@ -147,6 +147,132 @@ export function fidelityRank(kind) {
   return ({ verified: 0, photo: 1, derived: 2, name_only: 3 })[kind] == null ? 9 : ({ verified: 0, photo: 1, derived: 2, name_only: 3 })[kind];
 }
 
+/* ============ 契约层：楼层/铺位归一化 + 轮廓感知布局 ============ */
+
+/* 铺位号归一化：去空格、全角转半角、破折号统一、转大写 */
+export function normalizeUnit(code) {
+  var s = String(code == null ? "" : code)
+    .replace(/[\uFF01-\uFF5E]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\u2010-\u2015]/g, "-")
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  return s;
+}
+
+/* 楼层归一化 key：3F/L3/3层 → "3"；B1 → "-1"；夹层 → "3.5" */
+export function floorNormOf(raw) {
+  var lv = normalizeLevel(raw);
+  return lv.level === null ? null : String(lv.level);
+}
+
+/* 从地址文本里猜楼层：3层 / 12楼 / 5F / B1 / L3-08 */
+export function floorFromText(text) {
+  var s = String(text || "");
+  var m = s.match(/(?:^|[^\d])B(\d+)(?:[^\d]|$)/i);
+  if (m) return String(-parseInt(m[1], 10));
+  m = s.match(/(\d+)\s*(?:层|楼|F)(?:[^\d]|$)/i);
+  if (m) return String(parseInt(m[1], 10));
+  m = s.match(/(?:^|[^\d])L(\d+)(?:[^\d]|$)/i);
+  if (m) return String(parseInt(m[1], 10));
+  return null;
+}
+
+/**
+ * 轮廓感知的编号布局（方案 §5 规则法）：
+ * 主轴按外接矩形长边确定；铺位号自然排序后沿长轴等分；
+ * 数量 ≥6 时按奇偶/前后半分为双列走廊；输出置信度分量。
+ *
+ * @param {Array<[number,number]>} polygon 轮廓（任意坐标系，取 bbox 比例）
+ * @param {Array<{name,code}>} shops
+ * @param {number} floorN 楼层号，用于 floor_norm
+ */
+export function layoutByPolygon(polygon, shops, floorN) {
+  var pts = (polygon || []).filter(function (p) { return Array.isArray(p) && p.length >= 2; });
+  var list = (shops || []).map(function (s, i) {
+    return { shop: s, n: codeNumber(s.code || s.name), i: i };
+  });
+  list.sort(function (a, b) {
+    var an = a.n == null ? Infinity : a.n;
+    var bn = b.n == null ? Infinity : b.n;
+    if (an !== bn) return an - bn;
+    return a.i - b.i;
+  });
+
+  var n = list.length;
+  var empty = { shops: [], confidence: { total: 0, order: 0, regularity: 0, polygon: 0 } };
+  if (!n) return empty;
+
+  /* 轮廓长宽比 → 主轴方向 */
+  var horizontal = true;
+  var polygonScore = 0;
+  if (pts.length >= 3) {
+    var xs = pts.map(function (p) { return p[0]; });
+    var ys = pts.map(function (p) { return p[1]; });
+    var w = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+    var h = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+    horizontal = w >= h;
+    polygonScore = pts.length >= 4 ? 1 : 0.6;
+  }
+
+  var twoCol = n >= 6;
+  var half = Math.ceil(n / 2);
+  var out = [];
+
+  list.forEach(function (item, idx) {
+    var t = 0;
+    var side = 0; /* 0=内侧/单列, -1=上/左, 1=下/右 */
+    if (!twoCol) {
+      t = n === 1 ? 0.5 : (idx + 0.5) / n;
+    } else {
+      var col = idx < half ? 0 : 1;
+      var k = idx < half ? idx : idx - half;
+      var cnt = idx < half ? half : n - half;
+      t = cnt <= 1 ? 0.5 : (k + 0.5) / cnt;
+      side = col === 0 ? -1 : 1;
+    }
+
+    var along = 0.12 + 0.76 * t;
+    var across = side === 0 ? 0.5 : (side < 0 ? 0.3 : 0.7);
+    var x = horizontal ? along : across;
+    var y = horizontal ? across : along;
+
+    var shop = Object.assign({}, item.shop);
+    shop.xy = [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+    shop.anchor = anchorOf(shop.xy[0], shop.xy[1]);
+    shop.unit = item.shop.code || "";
+    shop.unit_norm = normalizeUnit(shop.unit);
+    shop.floor_norm = floorN === undefined || floorN === null ? null : String(floorN);
+    shop.positionSource = "rule";
+    shop.bind_status = "derived";
+    shop.source = "ocr_text";
+    out.push(shop);
+  });
+
+  /* 置信度：编号可解析比例 + 编号等差程度 + 轮廓质量 */
+  var parsed = list.filter(function (x) { return x.n != null; }).length / n;
+  var gaps = [];
+  for (var i = 1; i < list.length; i++) {
+    if (list[i].n != null && list[i - 1].n != null) gaps.push(list[i].n - list[i - 1].n);
+  }
+  var regularity = 0;
+  if (gaps.length) {
+    var mode = gaps[0], same = 0;
+    gaps.forEach(function (g) { if (g === mode) same++; });
+    regularity = same / gaps.length;
+  }
+  var total = Math.round((parsed * 0.5 + regularity * 0.3 + polygonScore * 0.2) * 100) / 100;
+
+  return {
+    shops: out,
+    confidence: {
+      total: total,
+      order: Math.round(parsed * 100) / 100,
+      regularity: Math.round(regularity * 100) / 100,
+      polygon: polygonScore
+    }
+  };
+}
+
 /* WGS-84 → GCJ-02：设备定位是 WGS-84，项目内楼栋坐标是 GCJ-02，比较前必须转换 */
 export function wgs84ToGcj02(lat, lng) {
   var a = 6378245.0, ee = 0.00669342162296594323;
