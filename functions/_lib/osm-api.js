@@ -70,21 +70,28 @@ function parse(xml, lat, lng) {
 }
 
 export async function fetchFromOsmApi(lat, lng) {
-  var d = 0.0006;
-  var bbox = [lng - d, lat - d, lng + d, lat + d].join(",");
-  var ctrl = new AbortController();
-  var timer = setTimeout(function () { ctrl.abort(); }, 6000);
-  try {
-    var resp = await fetch("https://api.openstreetmap.org/api/0.6/map?bbox=" + bbox, {
-      headers: { "User-Agent": UA, "Accept": "application/xml" },
-      signal: ctrl.signal
-    });
-    if (!resp.ok) return null;
-    var xml = await resp.text();
-    return parse(xml, lat, lng);
-  } catch (e) {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  /* 由小到大逐步扩大搜索框：先找脚下这栋，找不到再找最近的邻栋 */
+  var sizes = [0.0006, 0.0015, 0.003];
+  for (var i = 0; i < sizes.length; i++) {
+    var d = sizes[i];
+    var bbox = [lng - d, lat - d, lng + d, lat + d].join(",");
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 6000);
+    try {
+      var resp = await fetch("https://api.openstreetmap.org/api/0.6/map?bbox=" + bbox, {
+        headers: { "User-Agent": UA, "Accept": "application/xml" },
+        signal: ctrl.signal
+      });
+      if (resp.ok) {
+        var xml = await resp.text();
+        var hit = parse(xml, lat, lng);
+        if (hit && (hit.distanceMeters <= 350 || i === sizes.length - 1)) return hit;
+      }
+    } catch (e) {
+      /* 换更大的框再试 */
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return null;
 }

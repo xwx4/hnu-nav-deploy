@@ -147,6 +147,17 @@
       .catch(function () { $("card").innerHTML = '<div class="empty err">加载失败，请检查网络</div>'; });
   }
 
+  function searchPlace(q) {
+    $("card").innerHTML = '<div class="empty">正在全球查找「' + esc(q) + "」…</div>";
+    fetch("/api/floor/place?q=" + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok && d.building) { renderOutline(d); return; }
+        $("card").innerHTML = '<div class="empty">没找到「' + esc(q) + "」。可以上传这一层的索引牌补全。</div>";
+      })
+      .catch(function () { $("card").innerHTML = '<div class="empty err">查询失败</div>'; });
+  }
+
   function search() {
     var q = $("q").value.trim();
     if (!q) return;
@@ -154,7 +165,7 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         var list = d.results || [];
-        if (!list.length) { $("card").innerHTML = '<div class="empty">没找到「' + esc(q) + "」。可以上传这一层的索引牌补全。</div>"; return; }
+        if (!list.length) { searchPlace(q); return; }
         var first = list[0];
         state.buildingId = first.buildingId;
         state.building = first.buildingName;
@@ -257,7 +268,7 @@
       "</div>";
 
     var body = pts.length
-      ? planSvg(pts, locatedFloor + "F")
+      ? planSvg(pts, b.levels ? locatedFloor + "F" : "平面")
       : '<div class="empty" style="padding:18px 8px">已定位到楼栋，暂无轮廓</div>';
 
     $("card").innerHTML = header + tabs + body + '<div class="hint">' + esc(hint) + "</div>";
@@ -269,16 +280,24 @@
     drawLocated();
   }
 
+  function locateAt(lat, lng) {
+    $("uploadHint").textContent = "查询中…";
+    fetch("/api/floor/outline?lat=" + lat + "&lng=" + lng + "&r=80")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        $("uploadHint").textContent = "";
+        if (d.ok) renderOutline(d);
+        else $("uploadHint").textContent = d.hint || d.error || "查询失败";
+      })
+      .catch(function () { $("uploadHint").textContent = "查询失败"; });
+  }
+
   function locate() {
     if (!navigator.geolocation) { $("uploadHint").textContent = "当前浏览器不支持定位"; return; }
     $("uploadHint").textContent = "定位中…";
     navigator.geolocation.getCurrentPosition(function (pos) {
       $("uploadHint").textContent = "";
-      var lat = pos.coords.latitude, lng = pos.coords.longitude;
-      fetch("/api/floor/outline?lat=" + lat + "&lng=" + lng + "&r=80")
-        .then(function (r) { return r.json(); })
-        .then(function (d) { if (d.ok) renderOutline(d); else $("uploadHint").textContent = d.hint || d.error || "查询失败"; })
-        .catch(function () { $("uploadHint").textContent = "查询失败"; });
+      locateAt(pos.coords.latitude, pos.coords.longitude);
     }, function () {
       $("uploadHint").textContent = "定位未授权，可在浏览器设置里开启";
     }, { enableHighAccuracy: true, timeout: 10000 });
@@ -326,7 +345,13 @@
   });
 
   renderTabs(["1F", "2F", "3F", "4F"]);
-  loadFloor("1F");
+  var qs = new URLSearchParams(location.search);
+  var qlat = parseFloat(qs.get("lat")), qlng = parseFloat(qs.get("lng"));
+  if (!isNaN(qlat) && !isNaN(qlng)) {
+    locateAt(qlat, qlng);
+  } else {
+    loadFloor("1F");
+  }
 })();
 </script>
 </body>
