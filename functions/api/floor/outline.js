@@ -42,15 +42,31 @@ export async function onRequestGet(context) {
 
   var query = '[out:json][timeout:20];way["building"](around:' + r + "," + lat + "," + lng + ");out tags geom;";
 
-  try {
-    var resp = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: "data=" + encodeURIComponent(query)
-    });
-    if (!resp.ok) return json({ ok: false, error: "overpass HTTP " + resp.status }, 502, "no-store");
+  /* Overpass 会拒绝没有 User-Agent 的请求（406）；主站失败时换镜像 */
+  var endpoints = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter"
+  ];
 
-    var data = await resp.json();
+  try {
+    var data = null, lastStatus = 0;
+    for (var i = 0; i < endpoints.length && !data; i++) {
+      try {
+        var resp = await fetch(endpoints[i], {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+            "User-Agent": "hnu-nav/1.0 (campus floor asset resolver)"
+          },
+          body: "data=" + encodeURIComponent(query)
+        });
+        lastStatus = resp.status;
+        if (resp.ok) data = await resp.json();
+      } catch (e) { /* 换下一个镜像 */ }
+    }
+    if (!data) return json({ ok: false, error: "overpass unavailable (HTTP " + lastStatus + ")" }, 502, "no-store");
+
     var list = (data.elements || []).filter(function (e) { return e.type === "way" && e.geometry && e.geometry.length > 2; });
     if (!list.length) return json({ ok: true, building: null, hint: "附近没有带建筑轮廓的 OSM 数据" }, 200, "public, max-age=3600");
 
