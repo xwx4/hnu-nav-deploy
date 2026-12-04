@@ -60,25 +60,36 @@ export async function onRequestGet(context) {
     if (KV && typeof KV.get === "function") {
       var idxRaw = await KV.get("floor:index");
       var idx = idxRaw ? JSON.parse(idxRaw) : [];
-      idx.forEach(function (item) {
-        if (results.length >= limit) return;
+      for (var i = 0; i < idx.length && results.length < limit; i++) {
+        var item = idx[i];
         var names = Array.isArray(item.names) ? item.names : [];
         var matched = names.filter(function (n) { return hit(n, q); })[0];
-        if (!matched) return;
+        if (!matched) continue;
+
+        /* 取回资产本体，把真实点位与铺位号带回结果 */
+        var shop = null;
+        try {
+          var aRaw = await KV.get(item.key);
+          var asset = aRaw ? JSON.parse(aRaw) : null;
+          shop = (asset && asset.shops || []).filter(function (s) {
+            return hit(s.name, q) || hit(s.code, q);
+          })[0] || null;
+        } catch (e2) { shop = null; }
+
         var lv2 = normalizeLevel(item.raw);
         results.push({
-          name: matched,
-          code: "",
+          name: (shop && shop.name) || matched,
+          code: (shop && shop.code) || "",
           buildingId: item.buildingId,
           buildingName: item.buildingName,
           level: lv2.level,
           rawLevel: item.raw,
-          xy: null,
-          anchor: "",
+          xy: shop && shop.xy ? shop.xy : null,
+          anchor: shop && shop.xy ? anchorOf(shop.xy[0], shop.xy[1]) : "",
           kind: "photo",
           status: item.status || "pending"
         });
-      });
+      }
     }
   } catch (e) { /* 索引读取失败时仅返回种子结果 */ }
 
