@@ -138,7 +138,15 @@ function parse(xml, lat, lng) {
       });
     });
 
-    best.shops = shops.slice(0, 80);
+    var seen = {}, uniq = [];
+    shops.forEach(function (s) {
+      var k = s.name + "|" + s.xy[0].toFixed(2) + "|" + s.xy[1].toFixed(2);
+      if (seen[k]) return;
+      seen[k] = 1;
+      uniq.push(s);
+    });
+
+    best.shops = uniq.slice(0, 80);
     best.shopCount = best.shops.length;
   }
 

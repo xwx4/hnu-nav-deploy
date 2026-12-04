@@ -67,6 +67,46 @@ export async function onRequestGet(context) {
     var et = it.extratags || {};
     var poly = ringToPolygon(it.geojson);
     var levels = parseInt(et["building:levels"] || "0", 10) || null;
+    var label = it.name || String(it.display_name || "").split(",")[0];
+
+    /* 相关性：Nominatim 对中文短词会给出「弟国」这类噪声 */
+    var low = q.toLowerCase();
+    var text = (String(label) + " " + String(it.display_name || "")).toLowerCase();
+    var hitChars = 0;
+    for (var ci = 0; ci < low.length; ci++) {
+      if (text.indexOf(low[ci]) >= 0) hitChars++;
+    }
+    var rel = low.length ? hitChars / low.length : 0;
+
+    if (rel < 0.6) {
+      var wd2 = [];
+      try { wd2 = await searchPlaces(q, 8); } catch (e4) { wd2 = []; }
+      if (wd2.length) {
+        var w2 = wd2[0];
+        var b2 = null;
+        try { b2 = await fetchFromOsmApi(w2.lat, w2.lng); } catch (e5) { b2 = null; }
+        if (b2) {
+          if (!b2.building.name) b2.building.name = w2.label;
+          return json(Object.assign({ ok: true, matchedBy: "wikidata" }, b2), 200, "public, max-age=3600");
+        }
+        return json({
+          ok: true,
+          building: { id: "wikidata:" + w2.label, name: w2.label, levels: null, height: null, type: "place" },
+          polygon: null,
+          center: { lat: w2.lat, lng: w2.lng },
+          source: "wikidata",
+          matchedBy: "wikidata",
+          hint: "已按名称定位，但周边没有可用的建筑轮廓"
+        }, 200, "public, max-age=3600");
+      }
+    }
+
+    /* 命中的是 POI 点位（如某家店）时，用它的坐标反查所在楼栋，这样能顺带拿到楼内点位 */
+    if (!poly) {
+      var b3 = null;
+      try { b3 = await fetchFromOsmApi(parseFloat(it.lat), parseFloat(it.lon)); } catch (e6) { b3 = null; }
+      if (b3) return json(Object.assign({ ok: true, matchedBy: "poi+outline" }, b3), 200, "public, max-age=3600");
+    }
 
     return json({
       ok: true,

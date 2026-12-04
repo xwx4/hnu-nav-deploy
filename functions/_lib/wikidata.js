@@ -47,12 +47,23 @@ export async function searchPlaces(q, limit) {
     var ent = ents[h.id];
     var c = coordOf(ent);
     if (!c) return;
+    var label = h.label || (ent && ent.labels && ent.labels.zh && ent.labels.zh.value) || h.id;
     out.push({
-      label: h.label || (ent && ent.labels && ent.labels.zh && ent.labels.zh.value) || h.id,
+      label: label,
       description: h.description || "",
       lat: c.lat,
-      lng: c.lng
+      lng: c.lng,
+      _start: String(label).indexOf(q) === 0 ? 0 : 1,
+      _len: String(label).length
     });
   });
-  return out;
+
+  /* 以输入开头的优先，其次更短的名称（「帝国大厦」优先于「伦敦帝国学院」） */
+  out.sort(function (a, b) {
+    if (a._start !== b._start) return a._start - b._start;
+    return a._len - b._len;
+  });
+  return out.map(function (x) {
+    return { label: x.label, description: x.description, lat: x.lat, lng: x.lng };
+  });
 }
