@@ -190,7 +190,11 @@
         aiBusy = false;
         if (!d.ok || !d.floors || !d.floors.length) {
           var b2 = $("ctaAI");
-          if (b2) { b2.textContent = "AI 没有把握，建议拍照补全"; b2.disabled = true; }
+          var quota = d && d.error && /402|401008|quota|额度/i.test(d.error);
+          if (b2) {
+            b2.textContent = quota ? "AI 额度不足，建议拍照补全" : "AI 暂无结果，建议拍照补全";
+            b2.disabled = true;
+          }
           return;
         }
         var shops = located.shops || [];

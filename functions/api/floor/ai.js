@@ -94,6 +94,8 @@ export async function onRequestPost(context) {
       if (!resp.ok) {
         var t = await resp.text();
         lastErr = "HTTP " + resp.status + ": " + t.slice(0, 140);
+        /* 额度/鉴权类错误换模型也没用，直接结束 */
+        if (resp.status === 401 || resp.status === 402 || resp.status === 403) break;
         continue;
       }
       var j = await resp.json();
