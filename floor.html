@@ -10,19 +10,22 @@
 <style>
   :root { --bg:#0f172a; --panel:#16213a; --line:rgba(148,163,184,.22); --text:#e2e8f0; --muted:#94a3b8; --brand:#0FDC78; --brand-ink:#04331d; --warn:#EFAA17; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,"PingFang SC","Segoe UI",Roboto,sans-serif; padding:16px 16px 40px; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,"PingFang SC","Segoe UI",Roboto,sans-serif; padding:16px 16px calc(40px + env(safe-area-inset-bottom)); -webkit-tap-highlight-color:transparent; }
+  button { touch-action:manipulation; }
   header { display:flex; align-items:baseline; gap:8px; margin-bottom:12px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .sub { color:var(--muted); font-size:12px; }
-  .search { display:flex; gap:8px; margin-bottom:12px; position:relative; }
-  .search input { flex:1; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:10px 12px; font-size:14px; }
+  .search { display:flex; gap:8px; margin:0 0 12px; position:sticky; top:0; z-index:30; background:var(--bg); padding:8px 0; }
+  .search input { flex:1; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:11px 12px; font-size:16px; }
+  .search button { min-height:44px; }
   .search button { background:var(--brand); color:var(--brand-ink); border:0; border-radius:10px; padding:0 16px; font-weight:600; font-size:14px; }
   .sug { position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; z-index:20; box-shadow:0 12px 30px rgba(0,0,0,.35); }
   .sug[hidden] { display:none; }
-  .sug button { display:block; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid var(--line); padding:10px 12px; color:var(--text); font-size:14px; font-weight:400; border-radius:0; }
+  .sug button { display:block; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid var(--line); padding:12px; color:var(--text); font-size:14px; font-weight:400; border-radius:0; min-height:44px; }
   .sug button:last-child { border-bottom:0; }
   .sug small { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
   .tabs { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; margin-bottom:12px; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .tabs button { min-height:36px; padding:0 13px; }
   .tabs::-webkit-scrollbar { display:none; }
   .sub { color:var(--muted); font-size:11px; margin:10px 0 6px; }
   .cta { display:flex; flex-direction:column; gap:8px; align-items:flex-start; background:#0b1220; border:1px dashed var(--line); border-radius:10px; padding:12px; margin-top:10px; }
@@ -44,7 +47,8 @@
   .dot { width:9px; height:9px; border-radius:50%; background:var(--brand); box-shadow:0 0 0 2px rgba(15,220,120,.18); }
   .pin span { font-size:10px; color:var(--text); background:rgba(11,18,32,.82); padding:0 4px; border-radius:4px; white-space:nowrap; }
   .list { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
-  .chip { font-size:12px; color:var(--text); background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:4px 8px; }
+  .chip { font-size:12px; color:var(--text); background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:6px 9px; min-height:32px; display:inline-flex; align-items:center; cursor:pointer; font-family:inherit; }
+  .chip:active { background:#16213a; }
   .chip i { font-style:normal; color:var(--muted); margin-left:4px; }
   .chip.hit { border-color:var(--brand); color:var(--brand); }
   .hint { color:var(--muted); font-size:12px; margin-top:8px; }
@@ -397,8 +401,10 @@
     function chips(list) {
       return list.map(function (s) {
         var isHit = hitName && s.name === hitName;
-        return '<span class="chip' + (isHit ? " hit" : "") + '">' + esc(s.name) +
-          '<i>' + (s.code ? esc(s.code) : "") + "</i></span>";
+        var lv = lvOf(s);
+        return '<button class="chip' + (isHit ? " hit" : "") + '" data-name="' + encodeURIComponent(s.name) +
+          '" data-lv="' + (lv === null ? "" : lv) + '">' + esc(s.name) +
+          '<i>' + (s.code ? esc(s.code) : "") + "</i></button>";
       }).join("");
     }
 
@@ -479,7 +485,8 @@
   });
 
   $("q").addEventListener("keydown", function (e) {
-    if (e.key === "Escape") hideSug();
+    if (e.key === "Escape") { hideSug(); return; }
+    if (e.key === "Enter") { e.preventDefault(); hideSug(); search(); }
   });
 
   $("sug").addEventListener("click", function (e) {
@@ -508,6 +515,15 @@
   $("card").addEventListener("click", function (e) {
     if (e.target.closest && e.target.closest("#ctaShot")) { $("file").click(); return; }
     if (e.target.closest && e.target.closest("#ctaAI")) { aiGuess(); return; }
+    var chip = e.target.closest ? e.target.closest("button.chip") : null;
+    if (chip) {
+      var nm = decodeURIComponent(chip.getAttribute("data-name") || "");
+      var lv = parseInt(chip.getAttribute("data-lv"), 10);
+      if (!isNaN(lv)) locatedFloor = lv;
+      pendingQuery = nm;
+      drawLocated();
+      return;
+    }
     var b = e.target.closest ? e.target.closest("button[data-lf]") : null;
     if (!b) return;
     locatedFloor = parseInt(b.getAttribute("data-lf"), 10) || 1;
