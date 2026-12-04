@@ -27,7 +27,7 @@ export async function onRequestGet(context) {
   var q = String(url.searchParams.get("q") || "").trim();
   if (!q) return json({ ok: false, error: "missing param q" }, 400, "no-store");
 
-  var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&polygon_geojson=1&extratags=1&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
+  var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&polygon_geojson=1&extratags=1&namedetails=1&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
 
   var ctrl = new AbortController();
   var timer = setTimeout(function () { ctrl.abort(); }, 7000);
@@ -46,7 +46,7 @@ export async function onRequestGet(context) {
       ok: true,
       building: {
         id: "osm:" + (it.osm_type || "place") + "/" + (it.osm_id || ""),
-        name: it.name || String(it.display_name || "").split(",")[0],
+        name: (it.namedetails && (it.namedetails["name:zh"] || it.namedetails["name"])) || it.name || String(it.display_name || "").split(",")[0],
         levels: levels,
         height: parseFloat(et.height || "0") || null,
         type: et.building || it.type || "place"

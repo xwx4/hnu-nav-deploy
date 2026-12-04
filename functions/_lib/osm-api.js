@@ -53,7 +53,7 @@ function parse(xml, lat, lng) {
       best = {
         building: {
           id: "osm:way/" + attr(w, "id"),
-          name: tags.name || tags["name:zh"] || tags["addr:housename"] || "",
+          name: tags["name:zh"] || tags.name || tags["addr:housename"] || "",
           levels: parseInt(tags["building:levels"] || "0", 10) || null,
           height: parseFloat(tags.height || "0") || null,
           type: tags.building || "yes"
