@@ -187,10 +187,27 @@
   function renderOutline(d) {
     var b = d.building || {};
     var pts = d.polygon || [];
-    if (!pts.length) {
-      $("card").innerHTML = '<div class="empty">附近没找到带轮廓的楼。可以直接拍这层的索引牌补图。</div>';
+    var hint = d.hint || "这栋楼还没有楼层图，点下面「帮这层补一张图」拍墙上的索引牌即可补全。";
+
+    if (!b.id) {
+      $("card").innerHTML = '<div class="empty">附近没找到可识别的楼栋。可以直接拍这层的索引牌补图。</div>';
       return;
     }
+
+    var header =
+      '<div class="meta"><strong>' + esc(b.name || "未命名楼栋") + "</strong>" +
+        '<span class="badge">' + (pts.length ? "轮廓" : "楼栋定位") + "</span>" +
+        (b.levels ? '<span class="badge">' + b.levels + " 层</span>" : "") +
+        (typeof d.distanceMeters === "number" ? '<span class="badge">距你 ' + d.distanceMeters + "m</span>" : "") +
+      "</div>";
+
+    if (!pts.length) {
+      $("card").innerHTML = header +
+        '<div class="empty" style="padding:18px 8px">已定位到楼栋，暂无轮廓与楼层图</div>' +
+        '<div class="hint">' + esc(hint) + "</div>";
+      return;
+    }
+
     var xs = pts.map(function (p) { return p[0]; });
     var ys = pts.map(function (p) { return p[1]; });
     var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
@@ -204,14 +221,9 @@
       return x.toFixed(1) + "," + y.toFixed(1);
     }).join(" ");
 
-    $("card").innerHTML =
-      '<div class="meta"><strong>' + esc(b.name || "未命名楼栋") + "</strong>" +
-        '<span class="badge">轮廓</span>' +
-        (b.levels ? '<span class="badge">' + b.levels + " 层</span>" : "") +
-        (typeof d.distanceMeters === "number" ? '<span class="badge">距你 ' + d.distanceMeters + "m</span>" : "") +
-      "</div>" +
+    $("card").innerHTML = header +
       '<svg class="outline" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="建筑轮廓"><polygon points="' + svgPts + '"></polygon></svg>' +
-      '<div class="hint">已获取建筑轮廓（OSM）。这栋楼还没有楼层图，点下面「帮这层补一张图」拍墙上的索引牌即可补全。</div>';
+      '<div class="hint">' + esc(hint) + "</div>";
   }
 
   function locate() {
@@ -222,7 +234,7 @@
       var lat = pos.coords.latitude, lng = pos.coords.longitude;
       fetch("/api/floor/outline?lat=" + lat + "&lng=" + lng + "&r=80")
         .then(function (r) { return r.json(); })
-        .then(function (d) { if (d.ok) renderOutline(d); else $("uploadHint").textContent = d.error || "查询失败"; })
+        .then(function (d) { if (d.ok) renderOutline(d); else $("uploadHint").textContent = d.hint || d.error || "查询失败"; })
         .catch(function () { $("uploadHint").textContent = "查询失败"; });
     }, function () {
       $("uploadHint").textContent = "定位未授权，可在浏览器设置里开启";
