@@ -30,13 +30,21 @@ function coordOf(entity) {
 
 /* 中文维基的检索排序比 Wikidata 更贴近日常叫法（如「帝国」→「帝国大厦」） */
 async function searchWikipedia(q, limit) {
-  var u1 = "https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&list=search&srlimit=" +
-    limit + "&srsearch=" + encodeURIComponent(q);
-  var s = await getJson(u1);
-  var hits = (s && s.query && s.query.search) || [];
-  if (!hits.length) return [];
+  /* opensearch 是前缀联想接口，比全文检索更贴近输入法习惯 */
+  var u0 = "https://zh.wikipedia.org/w/api.php?action=opensearch&format=json&origin=*&limit=" +
+    limit + "&search=" + encodeURIComponent(q);
+  var o = await getJson(u0);
+  var titles = (o && o[1]) || [];
 
-  var titles = hits.map(function (h) { return h.title; });
+  if (!titles.length) {
+    var u1 = "https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&list=search&srlimit=" +
+      limit + "&srsearch=" + encodeURIComponent(q);
+    var s = await getJson(u1);
+    var hits = (s && s.query && s.query.search) || [];
+    titles = hits.map(function (h) { return h.title; });
+  }
+  if (!titles.length) return [];
+
   var u2 = "https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=coordinates&colimit=max&titles=" +
     encodeURIComponent(titles.join("|"));
   var c = await getJson(u2);
