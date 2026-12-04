@@ -51,7 +51,7 @@ export async function onRequestGet(context) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 5000);
     try {
-      var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
+      var api = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&addressdetails=0&accept-language=zh-CN,zh,en&q=" + encodeURIComponent(q);
       var resp = await fetch(api, { headers: { "Accept": "application/json", "User-Agent": UA }, signal: ctrl.signal });
       if (resp.ok) {
         var arr = await resp.json();
@@ -59,6 +59,9 @@ export async function onRequestGet(context) {
           if (out.length >= 10) return;
           var label = it.name || String(it.display_name || "").split(",")[0];
           if (!label) return;
+          /* 只保留与输入确实相关的候选，避免「帝国」联想出「弟国」 */
+          if (String(label).toLowerCase().indexOf(lower) < 0 &&
+              String(it.display_name || "").toLowerCase().indexOf(lower) < 0) return;
           if (out.some(function (x) { return x.label === label; })) return;
           out.push({
             label: label,

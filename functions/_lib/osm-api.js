@@ -19,6 +19,26 @@ function distance(a, b) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+function pointInPoly(pt, poly) {
+  var inside = false;
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    var xi = poly[i].lng, yi = poly[i].lat;
+    var xj = poly[j].lng, yj = poly[j].lat;
+    var hit = ((yi > pt.lat) !== (yj > pt.lat)) &&
+      (pt.lng < ((xj - xi) * (pt.lat - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (hit) inside = !inside;
+  }
+  return inside;
+}
+
+function polyArea(poly) {
+  var s = 0;
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    s += poly[j].lng * poly[i].lat - poly[i].lng * poly[j].lat;
+  }
+  return Math.abs(s / 2);
+}
+
 function parse(xml, lat, lng) {
   var nodes = {};
 
@@ -40,7 +60,7 @@ function parse(xml, lat, lng) {
 
   var ways = xml.match(/<way\b[^>]*>[\s\S]*?<\/way>/g) || [];
   var here = { lat: lat, lng: lng };
-  var best = null, bestD = Infinity;
+  var best = null, bestD = Infinity, bestContains = false, bestArea = 0;
 
   ways.forEach(function (w) {
     if (!/k="building"/.test(w)) return;
@@ -56,25 +76,33 @@ function parse(xml, lat, lng) {
     c.lat /= geom.length; c.lng /= geom.length;
 
     var d = distance(here, c);
-    if (d < bestD) {
-      bestD = d;
-      var tags = {};
-      (w.match(/<tag\b[^>]*\/>/g) || []).forEach(function (t) {
-        tags[attr(t, "k")] = attr(t, "v");
-      });
-      best = {
-        building: {
-          id: "osm:way/" + attr(w, "id"),
-          name: tags["name:zh"] || tags.name || tags["addr:housename"] || "",
-          levels: parseInt(tags["building:levels"] || "0", 10) || null,
-          height: parseFloat(tags.height || "0") || null,
-          type: tags.building || "yes"
-        },
-        polygon: geom.map(function (p) { return [p.lng, p.lat]; }),
-        center: c,
-        distanceMeters: Math.round(d),
-        source: "osm-api"
-      };
+    var contains = pointInPoly(here, geom);
+    var area = polyArea(geom);
+    var tags = {};
+    (w.match(/<tag\b[^>]*\/>/g) || []).forEach(function (t) {
+      tags[attr(t, "k")] = attr(t, "v");
+    });
+    var cand = {
+      building: {
+        id: "osm:way/" + attr(w, "id"),
+        name: tags["name:zh"] || tags.name || tags["addr:housename"] || "",
+        levels: parseInt(tags["building:levels"] || "0", 10) || null,
+        height: parseFloat(tags.height || "0") || null,
+        type: tags.building || "yes"
+      },
+      polygon: geom.map(function (p) { return [p.lng, p.lat]; }),
+      center: c,
+      distanceMeters: Math.round(d),
+      source: "osm-api"
+    };
+
+    /* 优先选「包含当前坐标」的那栋；同为包含时取面积最大的 */
+    if (contains) {
+      if (!bestContains || area > bestArea) {
+        bestContains = true; bestArea = area; best = cand; bestD = d;
+      }
+    } else if (!bestContains && d < bestD) {
+      bestD = d; best = cand;
     }
   });
 
@@ -94,7 +122,7 @@ function parse(xml, lat, lng) {
       if (!name) return;
       var kind = t.shop || t.amenity || t.office || t.tourism || t.leisure || t.craft || t.healthcare || "";
       if (!kind) return;
-      if (distance(here, n) > 80) return;
+      if (distance(best.center, n) > 400) return;
 
       var x = (n.lng - minLng) / w;
       var y = 1 - (n.lat - minLat) / h;
