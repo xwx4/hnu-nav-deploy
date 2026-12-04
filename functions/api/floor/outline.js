@@ -50,26 +50,29 @@ export async function onRequestGet(context) {
 
   try {
     var data = null, lastStatus = 0, lastErr = "";
+    var ua = "hnu-nav/1.0 (campus floor asset resolver)";
+
+    /* 先 GET 再 POST：GET 对代理最友好，POST 作为兜底 */
     for (var i = 0; i < endpoints.length && !data; i++) {
-      try {
-        var resp = await fetch(endpoints[i], {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "User-Agent": "hnu-nav/1.0 (campus floor asset resolver)"
-          },
-          body: "data=" + encodeURIComponent(query)
-        });
-        lastStatus = resp.status;
-        var txt = await resp.text();
-        if (resp.ok && txt) {
-          try { data = JSON.parse(txt); }
-          catch (e2) { lastErr = "bad json: " + txt.slice(0, 100).replace(/\s+/g, " "); }
-        } else if (!resp.ok) {
-          lastErr = "HTTP " + resp.status + " " + txt.slice(0, 80).replace(/\s+/g, " ");
-        }
-      } catch (e) { lastErr = String(e && e.message || e); }
+      var attempts = [
+        { url: endpoints[i] + "?data=" + encodeURIComponent(query), opts: { method: "GET" } },
+        { url: endpoints[i], opts: { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(query) } }
+      ];
+      for (var a = 0; a < attempts.length && !data; a++) {
+        try {
+          var opts = attempts[a].opts;
+          opts.headers = Object.assign({ "Accept": "application/json", "User-Agent": ua }, opts.headers || {});
+          var resp = await fetch(attempts[a].url, opts);
+          lastStatus = resp.status;
+          var txt = await resp.text();
+          if (resp.ok && txt) {
+            try { data = JSON.parse(txt); }
+            catch (e2) { lastErr = "bad json: " + txt.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 160); }
+          } else if (!resp.ok) {
+            lastErr = "HTTP " + resp.status + " " + txt.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 120);
+          }
+        } catch (e) { lastErr = String(e && e.message || e); }
+      }
     }
     if (!data) return json({ ok: false, error: "overpass unavailable (HTTP " + lastStatus + ")", detail: lastErr }, 502, "no-store");
 
