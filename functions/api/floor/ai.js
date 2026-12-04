@@ -22,7 +22,7 @@ function json(data, status) {
 function pickModel(list) {
   var ids = (list || []).map(function (m) { return m.id; });
   /* 已验证可用的对话模型优先；避免选到 3D/图像/嵌入类服务 */
-  var prefer = ["kimi-k3", "deepseek-v4-pro", "glm-5.4", "glm-5.3", "hy4", "minimax-m4", "step-5"];
+  var prefer = ["deepseek-v4-pro-0813", "deepseek-v4-pro", "kimi-k3", "glm-5.3", "hy4", "minimax-m4", "step-5"];
   for (var i = 0; i < prefer.length; i++) {
     if (ids.indexOf(prefer[i]) >= 0) return prefer[i];
   }
@@ -62,7 +62,7 @@ export async function onRequestPost(context) {
 
   var primary = pickModel(ids);
   var candidates = [];
-  [primary, "kimi-k3", "deepseek-v4-pro", "glm-5.3", "hy4"].forEach(function (m) {
+  [primary, "deepseek-v4-pro-0813", "deepseek-v4-pro", "kimi-k3", "glm-5.3", "hy4"].forEach(function (m) {
     if (m && candidates.indexOf(m) < 0) candidates.push(m);
   });
 
